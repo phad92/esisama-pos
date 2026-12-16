@@ -1,0 +1,305 @@
+name: Esisama POS CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '22'
+  PNPM_VERSION: '9'
+  PYTHON_VERSION: '3.12'
+  POSTGRES_USER: esisama
+  POSTGRES_PASSWORD: esisama_ci_password
+  POSTGRES_DB: esisama_test
+
+jobs:
+  js-ts-quality-and-builds:
+    name: TypeScript, Tax Vectors, Web & Desktop Builds
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install JS/TS workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared packages
+        run: |
+          pnpm --filter @esisama/shared-types build
+          pnpm --filter @esisama/contracts build
+          pnpm --filter @esisama/tax-engine build
+
+      - name: Static typecheck (packages, desktop, web)
+        run: |
+          pnpm --filter @esisama/shared-types typecheck
+          pnpm --filter @esisama/contracts typecheck
+          pnpm --filter @esisama/tax-engine typecheck
+          pnpm --filter @esisama/desktop typecheck
+          pnpm --filter @esisama/web exec vue-tsc --noEmit
+
+      - name: Run cross-language tax vector parity tests (Vitest)
+        run: pnpm --filter @esisama/tax-engine test
+
+      - name: Verify tax-pricing-vectors.json schema & minimum count (>= 25)
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const data = JSON.parse(fs.readFileSync("packages/test-vectors/tax-pricing-vectors.json", "utf8"));
+            if (!Array.isArray(data.vectors) || data.vectors.length < 25) {
+              throw new Error(`Expected >= 25 tax vectors, found ${data.vectors?.length ?? 0}`);
+            }
+            console.log(`Verified ${data.vectors.length} cross-language tax vectors.`);
+          '
+
+      - name: Run Desktop POS unit & resilience tests (node --test)
+        run: pnpm --filter @esisama/desktop test
+
+      - name: Run Web Admin unit & component tests (Vitest)
+        run: pnpm --filter @esisama/web test -- --run
+
+      - name: Build Web Admin production bundle
+        run: pnpm --filter @esisama/web build
+
+      - name: Build Desktop POS TypeScript & verify packaging config
+        run: |
+          pnpm --filter @esisama/desktop build
+          node scripts/prepare-package-env.mjs || true
+
+      - name: Dependency vulnerability audit (pnpm)
+        run: pnpm audit --prod --audit-level=high
+
+  desktop-windows-package-check:
+    name: Desktop Windows NSIS Packaging Dry Check
+    runs-on: windows-latest
+    needs: js-ts-quality-and-builds
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared packages and desktop
+        run: |
+          pnpm --filter @esisama/shared-types build
+          pnpm --filter @esisama/contracts build
+          pnpm --filter @esisama/tax-engine build
+          pnpm --filter @esisama/desktop build
+
+      - name: Run Desktop tests on Windows
+        run: pnpm --filter @esisama/desktop test
+
+      - name: Verify electron-builder Windows dir target (unsigned CI check)
+        shell: pwsh
+        run: |
+          pnpm --filter @esisama/desktop exec electron-builder --win dir --publish never
+
+  python-api-quality-migrations-and-tests:
+    name: FastAPI Lint, Mypy, Alembic, Security & Pytest (PostgreSQL 16)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ${{ env.POSTGRES_USER }}
+          POSTGRES_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
+          POSTGRES_DB: ${{ env.POSTGRES_DB }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U esisama -d esisama_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      APP_ENV: test
+      DATABASE_URL: postgresql+psycopg://esisama:esisama_ci_password@127.0.0.1:5432/esisama_test
+      JWT_SECRET_KEY: ci-ephemeral-jwt-secret-not-for-production
+      MOMO_PROVIDER: simulator
+      MOMO_WEBHOOK_SECRET: ci-momo-webhook-secret
+      GRA_EVAT_MODE: mock
+      TAX_VECTORS_PATH: ${{ github.workspace }}/packages/test-vectors/tax-pricing-vectors.json
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: apps/api/pyproject.toml
+
+      - name: Install backend & dev/security dependencies
+        working-directory: apps/api
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+          pip install pip-audit bandit
+
+      - name: Ruff format and lint check
+        working-directory: apps/api
+        run: |
+          ruff format --check .
+          ruff check .
+
+      - name: Mypy static typecheck
+        working-directory: apps/api
+        run: mypy app
+
+      - name: Alembic migration upgrade, downgrade, and schema sync check
+        working-directory: apps/api
+        run: |
+          alembic upgrade head
+          alembic current
+          alembic downgrade base
+          alembic upgrade head
+
+      - name: Verify FastAPI app import & OpenAPI generation
+        working-directory: apps/api
+        run: |
+          python -c "from app.main import app; schema = app.openapi(); assert '/api/v1/health/live' in schema['paths']"
+
+      - name: Run Pytest suite (PostgreSQL 16 + RLS + cross-language tax vectors)
+        working-directory: apps/api
+        run: pytest -v --tb=short
+
+      - name: Backend dependency & static security checks (pip-audit & bandit)
+        working-directory: apps/api
+        run: |
+          pip-audit --strict --progress-spinner=off
+          bandit -r app -ll -q
+
+  docker-build-check:
+    name: Docker Compose & API Container Build Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate docker-compose.yml syntax
+        run: docker compose config -q
+
+      - name: Build API Docker image
+        run: docker build -f apps/api/Dockerfile -t esisama-api:ci .
+
+  e2e-playwright-verification:
+    name: Full-Stack Playwright E2E Verification
+    runs-on: ubuntu-latest
+    needs: [js-ts-quality-and-builds, python-api-quality-migrations-and-tests]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ${{ env.POSTGRES_USER }}
+          POSTGRES_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
+          POSTGRES_DB: ${{ env.POSTGRES_DB }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U esisama -d esisama_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      APP_ENV: test
+      DATABASE_URL: postgresql+psycopg://esisama:esisama_ci_password@127.0.0.1:5432/esisama_test
+      JWT_SECRET_KEY: ci-ephemeral-jwt-secret-not-for-production
+      MOMO_PROVIDER: simulator
+      MOMO_WEBHOOK_SECRET: ci-momo-webhook-secret
+      GRA_EVAT_MODE: mock
+      API_BASE_URL: http://127.0.0.1:8000
+      WEB_BASE_URL: http://127.0.0.1:5173
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm & Node.js
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: apps/api/pyproject.toml
+
+      - name: Install workspace & backend dependencies
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @esisama/shared-types build
+          pnpm --filter @esisama/contracts build
+          pnpm --filter @esisama/tax-engine build
+          pnpm --filter @esisama/desktop build
+          python -m pip install --upgrade pip
+          pip install -e "apps/api"
+
+      - name: Install Playwright E2E dependencies and Chromium
+        working-directory: tests/e2e
+        run: |
+          npm ci || npm install
+          npx playwright install --with-deps chromium
+
+      - name: Run migrations, seed, start API & Web, and run Playwright E2E
+        run: |
+          cd apps/api
+          alembic upgrade head
+          python -m app.cli seed
+          uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          API_PID=$!
+          cd ../web
+          pnpm exec vite preview --host 127.0.0.1 --port 5173 &
+          WEB_PID=$!
+          cd ../../tests/e2e
+          npx wait-on http://127.0.0.1:8000/api/v1/health/ready http://127.0.0.1:5173 || sleep 5
+          npx playwright test
+          STATUS=$?
+          kill $API_PID $WEB_PID || true
+          exit $STATUS
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-e2e-report
+          path: tests/e2e/playwright-report/
+          retention-days: 7

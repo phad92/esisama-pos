@@ -1,0 +1,1267 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Esisama POS — Retail Terminal</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- DEDICATED LOGIN PAGE (shown on initial sign-in or full sign-out) -->
+  <section id="login-page" class="login-page" hidden>
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="brand-mark">E</div>
+        <div>
+          <div class="brand-title">Esisama POS <span class="badge badge-gold">Act 1151</span></div>
+          <div class="brand-sub" id="login-terminal-meta">Offline-First Retail Terminal</div>
+        </div>
+      </div>
+      <h1 class="login-heading">Cashier Sign In</h1>
+      <p class="muted">Select your cashier account and enter your PIN to open the register.</p>
+      <form id="login-page-form" class="form-grid">
+        <label>Cashier Account
+          <select id="login-cashier-select"></select>
+        </label>
+        <label>PIN
+          <input type="password" inputmode="numeric" id="login-pin-input" placeholder="Enter PIN (dev default 1234)" autocomplete="off" required />
+        </label>
+        <div class="auth-error" id="login-page-error" aria-live="assertive"></div>
+        <button type="submit" class="btn btn-primary btn-charge">Sign In to POS</button>
+      </form>
+    </div>
+  </section>
+
+  <div class="pos-shell" id="pos-shell" hidden>
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">E</div>
+        <div>
+          <div class="brand-title">Esisama POS <span class="badge badge-gold">Act 1151</span></div>
+          <div class="brand-sub" id="shop-meta">ACC01 · T01 · Offline-First SQLite WAL</div>
+        </div>
+      </div>
+
+      <div class="status-pills">
+        <span class="pill pill-ok" id="entitlement-pill">Entitlement: Active</span>
+        <span class="pill" id="shift-pill">Shift: Closed</span>
+        <button type="button" class="pill pill-ok pill-btn" id="outbox-pill" title="Open Outbox & Quarantine Inspector">Outbox: 0 pending</button>
+        <button type="button" class="btn btn-ghost btn-sm icon-btn" id="sync-now-btn" title="Sync Now" aria-label="Sync Now">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="23 4 23 10 17 10"></polyline>
+            <polyline points="1 20 1 14 7 14"></polyline>
+            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+          </svg>
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm icon-btn" id="theme-toggle-btn" title="Switch to Light Mode" aria-label="Toggle Light / Dark theme">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="5"></circle>
+            <line x1="12" y1="1" x2="12" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="23"></line>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+            <line x1="1" y1="12" x2="3" y2="12"></line>
+            <line x1="21" y1="12" x2="23" y2="12"></line>
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+          </svg>
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm icon-btn" id="lock-btn" title="Lock Terminal" aria-label="Lock Terminal">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <aside class="sidebar" aria-label="POS Sections">
+      <nav class="side-nav">
+        <button type="button" class="tab-btn" data-tab="dashboard">
+          <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"></rect><rect x="14" y="3" width="7" height="5" rx="1"></rect><rect x="14" y="12" width="7" height="9" rx="1"></rect><rect x="3" y="16" width="7" height="5" rx="1"></rect></svg>
+          <span>Dashboard</span>
+        </button>
+        <button type="button" class="tab-btn is-active" data-tab="register">
+          <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="21" r="1"></circle><circle cx="20" cy="21" r="1"></circle><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"></path></svg>
+          <span>Register</span>
+        </button>
+        <button type="button" class="tab-btn" data-tab="sales">
+          <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1-2-1z"></path><path d="M8 7h8"></path><path d="M8 11h8"></path><path d="M8 15h5"></path></svg>
+          <span>Sales &amp; Returns</span>
+        </button>
+        <button type="button" class="tab-btn" data-tab="products">
+          <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
+          <span>Products &amp; Stock</span>
+        </button>
+        <button type="button" class="tab-btn" data-tab="reports">
+          <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
+          <span>Reports</span>
+        </button>
+        <button type="button" class="tab-btn" data-tab="shift">
+          <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"></rect><circle cx="12" cy="12" r="2"></circle><path d="M6 12h.01M18 12h.01"></path></svg>
+          <span>Shift &amp; Drawer</span>
+        </button>
+        <button type="button" class="tab-btn" data-tab="users" data-supervisor-only hidden>
+          <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+          <span>Cashiers</span>
+        </button>
+        <button type="button" class="tab-btn" data-tab="hardware" data-supervisor-only hidden>
+          <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
+          <span>Hardware</span>
+        </button>
+        <button type="button" class="tab-btn" data-tab="settings" data-supervisor-only hidden>
+          <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+          <span>Settings</span>
+        </button>
+      </nav>
+      <div class="sidebar-footer" id="sidebar-user-card">
+        <div class="sidebar-user-meta">
+          <div class="sidebar-avatar" id="sidebar-avatar">--</div>
+          <div class="sidebar-user-text">
+            <div class="sidebar-user-name" id="sidebar-cashier-name">Locked</div>
+            <div class="sidebar-user-role" id="sidebar-cashier-role">—</div>
+          </div>
+        </div>
+        <button type="button" class="btn btn-danger-ghost btn-sm sidebar-lock-icon-btn" id="sidebar-signout-btn" title="Sign Out" aria-label="Sign Out">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+            <polyline points="16 17 21 12 16 7"></polyline>
+            <line x1="21" y1="12" x2="9" y2="12"></line>
+          </svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- DASHBOARD VIEW -->
+    <main class="view" id="view-dashboard">
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>Store Dashboard</h2>
+            <p class="muted">Live till performance, Esisama sync health, and negative-stock reconciliation flags.</p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="refresh-dashboard-btn">Refresh</button>
+        </div>
+        <div class="catalog-stats">
+          <div class="stat-card">
+            <div class="stat-label">Today's Sales</div>
+            <div class="stat-value mono" id="dash-today-total">GHS 0.00</div>
+            <div class="muted stat-sub" id="dash-today-cnt">0 completed sales</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Last 7 Days</div>
+            <div class="stat-value mono" id="dash-week-total">GHS 0.00</div>
+            <div class="muted stat-sub" id="dash-week-cnt">0 completed sales</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Sync Queue</div>
+            <div class="stat-value mono" id="dash-pending-cnt">0</div>
+            <div class="muted stat-sub" id="dash-synced-cnt">0 synced to Esisama Cloud</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Stock Alerts</div>
+            <div class="stat-value mono" id="dash-low-stock">0</div>
+            <div class="muted stat-sub" id="dash-out-stock">0 negative / out of stock</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Average Basket</div>
+            <div class="stat-value mono" id="dash-avg-basket">GHS 0.00</div>
+            <div class="muted stat-sub" id="dash-units-sold">0 units sold</div>
+          </div>
+        </div>
+      </section>
+
+      <div class="settings-grid">
+        <section class="panel">
+          <div class="panel-head">
+            <h3>Recent Sales</h3>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Receipt #</th>
+                  <th>Date &amp; Time</th>
+                  <th>Total</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="dash-recent-sales"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h3>Low &amp; Negative Stock Reconciliation (&le; 5)</h3>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Product</th>
+                  <th>SKU</th>
+                  <th>Stock</th>
+                </tr>
+              </thead>
+              <tbody id="dash-low-stock-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <div class="settings-grid mt-16">
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h3>Top 5 Most Sold Products</h3>
+              <p class="muted">Ranked by total units sold across completed sales.</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Product</th>
+                  <th>Units</th>
+                  <th>Revenue</th>
+                </tr>
+              </thead>
+              <tbody id="dash-top-products-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h3>Payment Mix &amp; 7-Day Trend</h3>
+              <p class="muted">Cash vs Mobile Money split and recent daily volume.</p>
+            </div>
+          </div>
+          <div id="dash-payment-mix" class="analytics-section"></div>
+          <div id="dash-daily-trend" class="analytics-section mt-16"></div>
+        </section>
+      </div>
+    </main>
+
+    <!-- REGISTER VIEW -->
+    <main class="view is-active" id="view-register">
+      <div id="read-only-banner" class="alert-banner alert-banner-danger" hidden></div>
+      <div class="register-grid">
+        <section class="catalogue-pane">
+          <div class="search-bar">
+            <input
+              type="search"
+              id="product-search"
+              class="search-input"
+              placeholder="Scan barcode or search product name / SKU (press /)"
+              autocomplete="off"
+              autofocus
+            />
+            <span class="badge badge-muted" id="last-sync-pill">Sync: Never</span>
+            <select id="register-sort" class="page-size-select" aria-label="Sort products">
+              <option value="name-asc">Name A–Z</option>
+              <option value="name-desc">Name Z–A</option>
+              <option value="price-asc">Price Low–High</option>
+              <option value="price-desc">Price High–Low</option>
+              <option value="stock-asc">Stock Low–High</option>
+            </select>
+            <button type="button" class="btn btn-ghost" id="clear-search-btn">Clear</button>
+          </div>
+          <div class="category-chips" id="category-chips" role="tablist" aria-label="Product categories"></div>
+          <div class="product-grid" id="product-grid" aria-live="polite"></div>
+        </section>
+
+        <aside class="cart-pane">
+          <div class="cart-header">
+            <h2>Current Sale</h2>
+            <button type="button" class="btn btn-danger-ghost btn-sm" id="clear-cart-btn">Clear Cart</button>
+          </div>
+
+          <div id="cart-oversell-banner" class="alert-banner alert-banner-warn" hidden></div>
+
+          <div class="cart-items" id="cart-items">
+            <div class="empty-state">Scan a barcode or tap a product to start a sale.</div>
+          </div>
+
+          <details class="b2b-box">
+            <summary>Optional B2B Buyer / Discount</summary>
+            <div class="b2b-fields">
+              <input type="text" id="buyer-name" placeholder="Buyer / Company Name" />
+              <input type="text" id="buyer-tin" placeholder="Buyer GRA TIN (e.g. C000...)" />
+              <div class="discount-row">
+                <span>Order Discount (GHS)</span>
+                <input type="number" step="0.01" min="0" id="order-discount-input" value="0.00" />
+              </div>
+              <input type="text" id="discount-reason-input" placeholder="Discount reason (if > 0)" />
+            </div>
+          </details>
+
+          <div class="tax-summary">
+            <div class="summary-row"><span>Net Subtotal</span><span class="mono" id="sum-net">GHS 0.00</span></div>
+            <div class="summary-row"><span>NHIL (2.5%)</span><span class="mono" id="sum-nhil">GHS 0.00</span></div>
+            <div class="summary-row"><span>GETFund (2.5%)</span><span class="mono" id="sum-getfund">GHS 0.00</span></div>
+            <div class="summary-row"><span>VAT (15%)</span><span class="mono" id="sum-vat">GHS 0.00</span></div>
+            <div class="summary-row summary-total"><span>TOTAL</span><span class="mono" id="sum-total">GHS 0.00</span></div>
+          </div>
+
+          <button type="button" class="btn btn-primary btn-charge" id="charge-btn" disabled>
+            Charge · GHS 0.00
+          </button>
+        </aside>
+      </div>
+    </main>
+
+    <!-- SALES & RETURNS VIEW -->
+    <main class="view" id="view-sales">
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>Local Sales, Returns &amp; Outbox Ledger</h2>
+            <p class="muted">Every sale is durably committed to SQLite WAL with SHA-256 hash chaining before leaving the till.</p>
+          </div>
+          <div class="panel-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="sales-open-outbox-btn">Outbox Inspector</button>
+            <button type="button" class="btn btn-danger btn-sm supervisor-only" id="sales-retry-quarantined-btn" hidden>Retry Quarantined</button>
+            <button type="button" class="btn btn-primary btn-sm" id="sales-sync-btn">Sync &amp; Retry Pending</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="refresh-sales-btn">Refresh</button>
+          </div>
+        </div>
+        <div class="catalog-stats">
+          <div class="stat-card">
+            <div class="stat-label">Today's sales</div>
+            <div class="stat-value mono" id="stat-sales-today">GHS 0.00</div>
+            <div class="muted stat-sub" id="stat-sales-today-cnt">0 completed sales</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Waiting to sync</div>
+            <div class="stat-value mono" id="stat-sales-pending">0</div>
+            <div class="muted stat-sub">Safely stored on this till</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Synced</div>
+            <div class="stat-value mono" id="stat-sales-synced">0</div>
+            <div class="muted stat-sub">Confirmed in Esisama Cloud</div>
+          </div>
+        </div>
+        <div class="reconcile-toolbar">
+          <div class="filter-pills" id="sales-filter-pills">
+            <button type="button" class="btn btn-sm btn-primary" data-sales-filter="ALL">All (<span id="cnt-sales-all">0</span>)</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-sales-filter="PENDING">Pending (<span id="cnt-sales-pending">0</span>)</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-sales-filter="SYNCED">Synced (<span id="cnt-sales-synced">0</span>)</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-sales-filter="QUARANTINED">Quarantined (<span id="cnt-sales-quarantined">0</span>)</button>
+          </div>
+          <div class="panel-actions">
+            <input type="search" id="sales-search" class="search-input search-input-sm" placeholder="Quick search receipt #..." />
+            <button type="button" class="btn btn-ghost btn-sm" id="open-sales-filters-btn">Filters <span class="badge badge-muted" id="sales-active-filter-cnt" hidden>0</span></button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th><button type="button" class="sort-btn" data-sales-sort="seq">Seq <span class="sort-ind">▼</span></button></th>
+                <th><button type="button" class="sort-btn" data-sales-sort="receipt">Receipt # <span class="sort-ind"></span></button></th>
+                <th><button type="button" class="sort-btn" data-sales-sort="total">Total <span class="sort-ind"></span></button></th>
+                <th><button type="button" class="sort-btn" data-sales-sort="status">Sync <span class="sort-ind"></span></button></th>
+                <th>Tender / Status</th>
+                <th>GRA E-VAT</th>
+                <th><button type="button" class="sort-btn" data-sales-sort="time">Date &amp; Time <span class="sort-ind"></span></button></th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="sales-tbody"></tbody>
+          </table>
+        </div>
+        <div class="pagination-bar" id="sales-pagination">
+          <div class="pagination-left">
+            <span class="muted" id="sales-page-info">Page 1 of 1</span>
+            <label class="page-size-label muted">
+              Per page
+              <select id="sales-page-size" class="page-size-select">
+                <option value="10">10</option>
+                <option value="15" selected>15</option>
+                <option value="25">25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+              </select>
+            </label>
+          </div>
+          <div class="panel-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="sales-prev-btn">Prev</button>
+            <div class="page-numbers" id="sales-page-numbers"></div>
+            <button type="button" class="btn btn-ghost btn-sm" id="sales-next-btn">Next</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- PRODUCTS CATALOG & STOCK VIEW -->
+    <main class="view" id="view-products">
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>Products &amp; Local Stock Projection</h2>
+            <p class="muted">Authoritative stock movement ledger with negative-stock oversell reconciliation flags.</p>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="products-sync-btn">Sync Products</button>
+        </div>
+
+        <div class="catalog-stats">
+          <div class="stat-card">
+            <div class="stat-label">Active products</div>
+            <div class="stat-value mono" id="stat-active-products">0</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Low stock (&le; 5)</div>
+            <div class="stat-value mono" id="stat-low-stock">0</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Negative / Out of stock</div>
+            <div class="stat-value mono" id="stat-out-of-stock">0</div>
+          </div>
+        </div>
+
+        <div class="reconcile-toolbar">
+          <input type="search" id="catalog-search" class="search-input search-input-sm" placeholder="Search local catalog (name, SKU, barcode, category)..." />
+          <span class="muted" id="catalog-sync-status">Not synced with Esisama Cloud</span>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th><button type="button" class="sort-btn" data-catalog-sort="name">Product <span class="sort-ind">▲</span></button></th>
+                <th><button type="button" class="sort-btn" data-catalog-sort="sku">SKU / Barcode <span class="sort-ind"></span></button></th>
+                <th><button type="button" class="sort-btn" data-catalog-sort="category">Category <span class="sort-ind"></span></button></th>
+                <th><button type="button" class="sort-btn" data-catalog-sort="price">Price <span class="sort-ind"></span></button></th>
+                <th><button type="button" class="sort-btn" data-catalog-sort="stock">Stock <span class="sort-ind"></span></button></th>
+                <th class="supervisor-only">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="catalog-tbody"></tbody>
+          </table>
+        </div>
+        <div class="pagination-bar" id="catalog-pagination">
+          <div class="pagination-left">
+            <span class="muted" id="catalog-page-info">Page 1 of 1</span>
+            <label class="page-size-label muted">
+              Per page
+              <select id="catalog-page-size" class="page-size-select">
+                <option value="10">10</option>
+                <option value="15" selected>15</option>
+                <option value="25">25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+              </select>
+            </label>
+          </div>
+          <div class="panel-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="catalog-prev-btn">Prev</button>
+            <div class="page-numbers" id="catalog-page-numbers"></div>
+            <button type="button" class="btn btn-ghost btn-sm" id="catalog-next-btn">Next</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel supervisor-only mt-16" id="stock-movements-panel">
+        <div class="panel-head">
+          <div>
+            <h2>Stock Movements &amp; Reconciliation</h2>
+            <p class="muted">Append-only stock ledger (sales deductions, restocks, returns, and oversell flags).</p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="refresh-stock-movements-btn">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date &amp; Time</th>
+                <th>Product</th>
+                <th>Type</th>
+                <th>Delta</th>
+                <th>Prev &rarr; New</th>
+                <th>Reason</th>
+                <th>Actor</th>
+                <th>Sync</th>
+              </tr>
+            </thead>
+            <tbody id="stock-movements-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <!-- REPORTS VIEW -->
+    <main class="view" id="view-reports">
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>Sales &amp; Ghana Act 1151 Tax Reports</h2>
+            <p class="muted">Tax breakdown (Net, NHIL 2.5%, GETFund 2.5%, VAT 15%) and daily totals. Available even in read-only export mode.</p>
+          </div>
+          <div class="panel-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="export-report-csv">Export CSV</button>
+          </div>
+        </div>
+
+        <div class="reconcile-toolbar">
+          <div class="panel-actions">
+            <label class="page-size-label muted">From <input type="date" id="report-date-from" class="page-size-select" /></label>
+            <label class="page-size-label muted">To <input type="date" id="report-date-to" class="page-size-select" /></label>
+            <button type="button" class="btn btn-ghost btn-sm" id="report-reset-dates">All Dates</button>
+          </div>
+          <span class="muted" id="report-tx-summary">0 transactions</span>
+        </div>
+
+        <div class="catalog-stats">
+          <div class="stat-card">
+            <div class="stat-label">Gross Sales</div>
+            <div class="stat-value mono" id="rep-gross">GHS 0.00</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Net Revenue</div>
+            <div class="stat-value mono" id="rep-net">GHS 0.00</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">NHIL (2.5%)</div>
+            <div class="stat-value mono" id="rep-nhil">GHS 0.00</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">GETFund (2.5%)</div>
+            <div class="stat-value mono" id="rep-getfund">GHS 0.00</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">VAT (15%)</div>
+            <div class="stat-value mono" id="rep-vat">GHS 0.00</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">GRA Signed / Pending</div>
+            <div class="stat-value mono" id="rep-gra-ratio">0 / 0</div>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Sales</th>
+                <th>Net</th>
+                <th>NHIL (2.5%)</th>
+                <th>GETFund (2.5%)</th>
+                <th>VAT (15%)</th>
+                <th>Gross Total</th>
+              </tr>
+            </thead>
+            <tbody id="report-daily-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <!-- SHIFT & DRAWER VIEW -->
+    <main class="view" id="view-shift">
+      <section class="panel shift-cards">
+        <div class="card">
+          <h3>Active Shift</h3>
+          <p class="muted" id="shift-details">No open shift. Open a shift with your starting float to begin selling.</p>
+          <div class="card-actions">
+            <button type="button" class="btn btn-primary" id="open-shift-btn">Open Shift</button>
+            <button type="button" class="btn btn-primary" id="resume-shift-btn" hidden>Resume Shift</button>
+            <button type="button" class="btn btn-ghost" id="paid-out-btn" disabled>Cash Movement</button>
+            <button type="button" class="btn btn-danger" id="close-shift-btn" disabled>Close Shift (Z-Report)</button>
+          </div>
+        </div>
+        <div class="card" id="zreport-card" hidden>
+          <h3>Last Z-Report Summary</h3>
+          <div id="zreport-body" class="tax-summary"></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <h3>Cash Movement Records</h3>
+            <p class="muted">Audit log of all paid-in, paid-out, and drawer drops during shifts.</p>
+          </div>
+          <div class="panel-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="export-paidouts-csv">Export CSV</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="refresh-paidouts-btn">Refresh</button>
+          </div>
+        </div>
+        <div class="reconcile-toolbar">
+          <input type="search" id="paidouts-search" class="search-input search-input-sm" placeholder="Quick search reference, cashier, or shift..." />
+          <button type="button" class="btn btn-ghost btn-sm" id="open-paidouts-filters-btn">Filters <span class="badge badge-muted" id="paidouts-active-filter-cnt" hidden>0</span></button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date &amp; Time</th>
+                <th>Shift</th>
+                <th>Cashier</th>
+                <th>Type / Reference</th>
+                <th>Amount</th>
+              </tr>
+            </thead>
+            <tbody id="paidouts-tbody"></tbody>
+          </table>
+        </div>
+        <div class="pagination-bar" id="paidouts-pagination">
+          <div class="pagination-left">
+            <span class="muted" id="paidouts-page-info">Page 1 of 1</span>
+            <label class="page-size-label muted">
+              Per page
+              <select id="paidouts-page-size" class="page-size-select">
+                <option value="10">10</option>
+                <option value="15" selected>15</option>
+                <option value="25">25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+              </select>
+            </label>
+          </div>
+          <div class="panel-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="paidouts-prev-btn">Prev</button>
+            <div class="page-numbers" id="paidouts-page-numbers"></div>
+            <button type="button" class="btn btn-ghost btn-sm" id="paidouts-next-btn">Next</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- CASHIERS / USER MANAGEMENT VIEW -->
+    <main class="view" id="view-users">
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Cashier Accounts</h2>
+          <div class="panel-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="open-add-user-btn">+ Add Cashier</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="refresh-users-btn">Refresh</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th><button type="button" class="sort-btn" data-users-sort="id">ID <span class="sort-ind"></span></button></th>
+                <th><button type="button" class="sort-btn" data-users-sort="surname">Surname <span class="sort-ind">▲</span></button></th>
+                <th><button type="button" class="sort-btn" data-users-sort="othernames">Other Names <span class="sort-ind"></span></button></th>
+                <th><button type="button" class="sort-btn" data-users-sort="phone">Phone <span class="sort-ind"></span></button></th>
+                <th><button type="button" class="sort-btn" data-users-sort="role">Role <span class="sort-ind"></span></button></th>
+                <th><button type="button" class="sort-btn" data-users-sort="status">Status <span class="sort-ind"></span></button></th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="users-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <!-- HARDWARE & SYNC VIEW -->
+    <main class="view" id="view-hardware">
+      <div class="settings-grid">
+        <section class="panel">
+          <h2>Generic ESC/POS Printer &amp; Drawer</h2>
+          <form id="printer-form" class="form-grid">
+            <label>Windows Printer Name
+              <input type="text" id="cfg-printer-name" value="Generic / Text Only" />
+            </label>
+            <label>Paper Width
+              <select id="cfg-paper-width">
+                <option value="80mm">80mm (48 chars/line)</option>
+                <option value="58mm">58mm (32 chars/line)</option>
+              </select>
+            </label>
+            <label>Cash Drawer Kick Pin
+              <select id="cfg-drawer-pin">
+                <option value="pin2">Pin 2 (Epson / Star)</option>
+                <option value="pin5">Pin 5 (Xprinter / Munbyn / Clones)</option>
+              </select>
+            </label>
+            <label>GRA QR Print Mode
+              <select id="cfg-qr-mode">
+                <option value="native">Native Printer QR (Recommended)</option>
+                <option value="raster">Raster / Bitmap Fallback</option>
+              </select>
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="cfg-auto-cut" checked />
+              Enable Auto-Cut (GS V 66 0)
+            </label>
+            <button type="submit" class="btn btn-primary">Save Hardware Settings</button>
+          </form>
+        </section>
+
+        <section class="panel">
+          <h2>Hardware Test Panel</h2>
+          <p class="muted">Verify generic printer, GRA QR, cutter, and cash drawer pinout.</p>
+          <div class="test-btn-grid">
+            <button type="button" class="btn btn-ghost" data-hw-test="test-print">Test Print (GHS + Act 1151)</button>
+            <button type="button" class="btn btn-ghost" data-hw-test="test-qr">Test GRA QR</button>
+            <button type="button" class="btn btn-ghost" data-hw-test="test-cut">Test Auto-Cut</button>
+            <button type="button" class="btn btn-ghost" data-hw-test="test-drawer">Test Drawer Kick</button>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- DEDICATED SETTINGS VIEW -->
+    <main class="view" id="view-settings">
+      <div class="settings-layout">
+        <aside class="settings-nav" aria-label="Settings sections">
+          <button type="button" class="settings-nav-btn is-active" data-settings-tab="shop">Shop &amp; Auto-Sync</button>
+          <button type="button" class="settings-nav-btn" data-settings-tab="sync">Esisama Cloud Sync</button>
+          <button type="button" class="settings-nav-btn supervisor-only" data-supervisor-only data-settings-tab="gra">GRA E-VAT</button>
+          <button type="button" class="settings-nav-btn" data-settings-tab="checklist">Terminal Checklist</button>
+          <button type="button" class="settings-nav-btn supervisor-only" data-supervisor-only data-settings-tab="backups">Backups &amp; Integrity</button>
+        </aside>
+
+        <div class="settings-panels">
+          <section class="panel settings-panel is-active" data-settings-panel="shop">
+            <h2>Shop, Terminal &amp; Auto-Sync Settings</h2>
+            <p class="muted">Configure receipt header, branch/terminal receipt codes, and background sync intervals.</p>
+            <form id="sync-settings-form" class="form-grid">
+              <label>Shop Name (Receipt Header)
+                <input type="text" id="cfg-shop-name" value="Esisama Retail Ghana" required />
+              </label>
+              <label>Shop GRA TIN
+                <input type="text" id="cfg-shop-tin" value="C0001234567" />
+              </label>
+              <label>Branch Code (2–8 chars for Receipt #)
+                <input type="text" id="cfg-branch-code" maxlength="8" value="ACC01" />
+              </label>
+              <label>Terminal Code (2–8 chars for Receipt #)
+                <input type="text" id="cfg-terminal-code" maxlength="8" value="T01" />
+              </label>
+              <label>Cashier Cash-Out Limit Without Supervisor (GHS)
+                <input type="number" id="cfg-paidout-limit" step="0.01" min="0" value="50.00" required />
+              </label>
+              <label class="checkbox-row">
+                <input type="checkbox" id="cfg-auto-sync" checked />
+                Enable Background Auto-Sync
+              </label>
+              <label>Outbox Sync Interval (seconds)
+                <input type="number" id="cfg-outbox-sec" min="10" max="3600" value="30" required />
+              </label>
+              <label>Catalogue Sync Interval (minutes)
+                <input type="number" id="cfg-catalogue-min" min="1" max="1440" value="5" required />
+              </label>
+              <button type="submit" class="btn btn-primary">Save Shop &amp; Sync Settings</button>
+            </form>
+          </section>
+
+          <section class="panel settings-panel" data-settings-panel="sync">
+            <h2>Esisama Cloud Sync Connection (/api/v1)</h2>
+            <p class="muted">Catalogue, cashiers, signed entitlements in; sales, shifts, returns, stock movements out.</p>
+            <form id="connector-form" class="form-grid">
+              <label>Esisama Cloud API URL
+                <input type="url" id="cfg-api-url" placeholder="https://api.esisama.com or http://127.0.0.1:8000" required />
+              </label>
+              <label>Per-Terminal Secret
+                <input type="password" id="cfg-terminal-secret" placeholder="Enter terminal API secret" autocomplete="off" />
+              </label>
+              <div class="card-actions">
+                <button type="submit" class="btn btn-primary">Save Sync Settings</button>
+                <button type="button" class="btn btn-ghost" id="test-connection-btn">Test Connection</button>
+              </div>
+            </form>
+          </section>
+
+          <section class="panel settings-panel supervisor-only" data-supervisor-only data-settings-panel="gra">
+            <h2>GRA E-VAT Integration</h2>
+            <p class="muted">Configure GRA E-VAT mode (Mock / Sandbox / Production). Simulation modes never claim live compliance.</p>
+            <form id="gra-settings-form" class="form-grid">
+              <label>GRA E-VAT Mode
+                <select id="cfg-gra-mode">
+                  <option value="mock">Mock (Local Simulation)</option>
+                  <option value="sandbox">Sandbox (Non-Fiscal Test)</option>
+                  <option value="production">Production (Live Credentials)</option>
+                </select>
+              </label>
+              <label>GRA E-VAT Endpoint URL
+                <input type="url" id="cfg-gra-url" placeholder="https://evat.gra.gov.gh/api" />
+              </label>
+              <label>GRA E-VAT Security Key
+                <input type="password" id="cfg-gra-key" placeholder="Enter GRA security key" autocomplete="off" />
+              </label>
+              <div class="card-actions">
+                <button type="submit" class="btn btn-primary">Save GRA Settings</button>
+              </div>
+            </form>
+          </section>
+
+          <section class="panel settings-panel" data-settings-panel="checklist">
+            <h2>Guided Terminal Setup Checklist</h2>
+            <p class="muted">Confirm terminal readiness and update safety gate before trading or upgrading.</p>
+            <ul class="setup-checklist" id="setup-checklist"></ul>
+          </section>
+
+          <section class="panel settings-panel supervisor-only" data-supervisor-only data-settings-panel="backups" id="backups-panel">
+            <div class="panel-head">
+              <div>
+                <h2>Database Backups &amp; Integrity</h2>
+                <p class="muted">Backups are encrypted (AES-256-GCM) as <span class="mono">.esisamabak</span> files.</p>
+              </div>
+              <div class="panel-actions">
+                <button type="button" class="btn btn-ghost btn-sm" id="refresh-backups-btn">Refresh</button>
+              </div>
+            </div>
+            <div class="backup-status-row">
+              <span class="muted">Integrity check:</span>
+              <span class="badge badge-ok" id="backup-integrity-badge">Checking...</span>
+            </div>
+            <div class="backup-blocks">
+              <div class="backup-block form-grid">
+                <h3>Download Encrypted Backup</h3>
+                <p class="muted">Create a point-in-time snapshot encrypted with your passphrase.</p>
+                <label>Encryption Passphrase (min 8 chars)
+                  <input id="backup-export-passphrase" type="password" autocomplete="new-password" placeholder="Enter passphrase to encrypt download" />
+                </label>
+                <div class="card-actions">
+                  <button type="button" class="btn btn-primary" id="backup-now-btn">Download Encrypted Backup</button>
+                </div>
+              </div>
+              <div class="backup-block form-grid">
+                <h3>Restore from Encrypted Backup</h3>
+                <p class="muted">Upload an <span class="mono">.esisamabak</span> (or legacy <span class="mono">.wooposbak</span>) file to stage an atomic restore.</p>
+                <label>Encrypted Backup File (.esisamabak)
+                  <input id="backup-restore-file" type="file" accept=".esisamabak,.wooposbak" />
+                </label>
+                <label>Backup Passphrase
+                  <input id="backup-restore-passphrase" type="password" autocomplete="current-password" placeholder="Enter backup passphrase" />
+                </label>
+                <div class="card-actions">
+                  <button type="button" class="btn btn-ghost" id="backup-restore-upload-btn">Upload &amp; Restore</button>
+                </div>
+              </div>
+            </div>
+
+            <form id="backup-schedule-form" class="backup-block form-grid mt-16">
+              <h3>Scheduled Desktop Backups</h3>
+              <p class="muted">Automatically save an encrypted <span class="mono">.esisamabak</span> backup on a daily or weekly schedule. <span id="backup-schedule-last">Last backup: Never</span></p>
+              <label>Backup Schedule
+                <select id="cfg-backup-freq">
+                  <option value="off">Off (Manual Only)</option>
+                  <option value="daily">Daily (Every 24 Hours)</option>
+                  <option value="weekly">Weekly (Every 7 Days)</option>
+                </select>
+              </label>
+              <label>Backups to Keep (Retention)
+                <input id="cfg-backup-retain" type="number" min="1" max="90" value="7" required />
+              </label>
+              <label>Desktop Backup Folder
+                <div class="input-with-btn">
+                  <input id="cfg-backup-dir" type="text" placeholder="Desktop\Esisama POS Backups" required />
+                  <button type="button" class="btn btn-ghost" id="cfg-backup-browse-btn">Browse...</button>
+                </div>
+              </label>
+              <label>Schedule Encryption Passphrase (min 8 chars)
+                <input id="cfg-backup-passphrase" type="password" autocomplete="new-password" placeholder="Enter passphrase for scheduled backups" />
+              </label>
+              <div class="card-actions">
+                <button type="submit" class="btn btn-primary">Save Backup Schedule</button>
+              </div>
+            </form>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- OUTBOX & QUARANTINE INSPECTOR MODAL -->
+  <dialog id="outbox-dialog" class="dialog-wide" aria-labelledby="outbox-dialog-title">
+    <div class="dialog-head">
+      <h1 id="outbox-dialog-title">Outbox &amp; Quarantine Inspector</h1>
+      <button type="button" class="btn btn-ghost btn-sm" id="outbox-dialog-close">Esc</button>
+    </div>
+    <p class="muted" id="outbox-summary-line">Loading outbox diagnostics...</p>
+    <div class="panel-actions mb-12">
+      <button type="button" class="btn btn-primary btn-sm" id="outbox-sync-now-btn">Flush Pending Now</button>
+      <button type="button" class="btn btn-danger btn-sm supervisor-only" id="outbox-retry-all-btn" hidden>Retry All Quarantined</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="outbox-refresh-btn">Refresh</button>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Event Type</th>
+            <th>Status</th>
+            <th>Attempts</th>
+            <th>Last Error / History</th>
+            <th>Created</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="outbox-tbody"></tbody>
+      </table>
+    </div>
+  </dialog>
+
+  <!-- ADD / EDIT CASHIER MODAL -->
+  <dialog id="user-dialog" aria-labelledby="user-form-title">
+    <div class="dialog-head">
+      <h1 id="user-form-title">Add Cashier / Supervisor</h1>
+      <button type="button" class="btn btn-ghost btn-sm" id="user-dialog-close">Esc</button>
+    </div>
+    <p class="muted">Create or edit local offline-capable cashier accounts or reset a PIN (Supervisor/Admin only).</p>
+    <form id="add-user-form" class="form-grid">
+      <input type="hidden" id="edit-user-id" value="" />
+      <label>Surname
+        <input type="text" id="user-surname" placeholder="e.g. Boateng" required />
+      </label>
+      <label>Other Names
+        <input type="text" id="user-othernames" placeholder="e.g. Efua" required />
+      </label>
+      <label>Phone Number
+        <input type="tel" id="user-phone" placeholder="e.g. 0241234567" required />
+      </label>
+      <label>Role
+        <select id="user-role">
+          <option value="cashier">Cashier</option>
+          <option value="supervisor">Supervisor</option>
+        </select>
+      </label>
+      <label>PIN (4–6 digits)
+        <input type="password" inputmode="numeric" id="user-pin" minlength="4" maxlength="6" placeholder="e.g. 4321" required />
+      </label>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" id="cancel-edit-user-btn">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="save-user-btn">Save Cashier</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- SALES ADVANCED FILTERS MODAL -->
+  <dialog id="sales-filter-dialog" aria-labelledby="sales-filter-title">
+    <div class="dialog-head">
+      <h1 id="sales-filter-title">Advanced Sales Filters</h1>
+      <button type="button" class="btn btn-ghost btn-sm" id="sales-filter-close-btn">Esc</button>
+    </div>
+    <div class="adv-filter-grid">
+      <label class="adv-field">
+        <span>From Date</span>
+        <input type="date" id="sales-date-from" />
+      </label>
+      <label class="adv-field">
+        <span>To Date</span>
+        <input type="date" id="sales-date-to" />
+      </label>
+      <label class="adv-field">
+        <span>Status</span>
+        <select id="sales-status-select">
+          <option value="ALL">All Statuses</option>
+          <option value="PENDING">Pending</option>
+          <option value="SYNCED">Synced</option>
+          <option value="FAILED">Failed</option>
+          <option value="QUARANTINED">Quarantined</option>
+        </select>
+      </label>
+      <label class="adv-field">
+        <span>Receipt #</span>
+        <input type="search" id="sales-receipt-filter" placeholder="e.g. ACC01-T01-..." />
+      </label>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-ghost" id="sales-clear-filters">Clear Filters</button>
+      <button type="button" class="btn btn-primary" id="sales-apply-filters">Apply Filters</button>
+    </div>
+  </dialog>
+
+  <!-- CASH MOVEMENT FILTERS MODAL -->
+  <dialog id="paidouts-filter-dialog" aria-labelledby="paidouts-filter-title">
+    <div class="dialog-head">
+      <h1 id="paidouts-filter-title">Filter Cash Movement Records</h1>
+      <button type="button" class="btn btn-ghost btn-sm" id="paidouts-filter-close-btn">Esc</button>
+    </div>
+    <div class="adv-filter-grid">
+      <label class="adv-field">
+        <span>From Date</span>
+        <input type="date" id="paidouts-date-from" />
+      </label>
+      <label class="adv-field">
+        <span>To Date</span>
+        <input type="date" id="paidouts-date-to" />
+      </label>
+      <label class="adv-field">
+        <span>Cashier</span>
+        <input type="search" id="paidouts-cashier-filter" placeholder="e.g. Ama Mensah" />
+      </label>
+      <label class="adv-field">
+        <span>Reference / Shift</span>
+        <input type="search" id="paidouts-ref-filter" placeholder="e.g. Petty cash" />
+      </label>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-ghost" id="paidouts-clear-filters">Clear Filters</button>
+      <button type="button" class="btn btn-primary" id="paidouts-apply-filters">Apply Filters</button>
+    </div>
+  </dialog>
+
+  <!-- PAYMENT TENDER MODAL (CASH & ASYNC MOBILE MONEY + SUPERVISOR OVERRIDE) -->
+  <dialog id="tender-dialog" aria-labelledby="tender-title">
+    <div class="dialog-head">
+      <h1 id="tender-title">Checkout Payment</h1>
+      <button type="button" class="btn btn-ghost btn-sm" id="tender-cancel-btn">Esc</button>
+    </div>
+    <div class="tender-total-box">
+      <span>Amount Due</span>
+      <strong class="mono" id="tender-due">GHS 0.00</strong>
+    </div>
+    <div class="segmented mb-12">
+      <button type="button" class="seg-btn is-active" id="pay-method-cash" data-pay-method="CASH">Cash</button>
+      <button type="button" class="seg-btn" id="pay-method-momo" data-pay-method="MOMO">Mobile Money</button>
+    </div>
+    <div id="cash-tender-section">
+      <div class="quick-cash" id="quick-cash"></div>
+      <label class="field-label">Cash Received (GHS)
+        <input type="number" step="0.01" min="0" id="tender-received" autofocus />
+      </label>
+      <div class="tender-keypad" id="tender-keypad">
+        <button type="button" class="btn btn-ghost keypad-btn" data-key="7">7</button>
+        <button type="button" class="btn btn-ghost keypad-btn" data-key="8">8</button>
+        <button type="button" class="btn btn-ghost keypad-btn" data-key="9">9</button>
+        <button type="button" class="btn btn-ghost keypad-btn" data-key="4">4</button>
+        <button type="button" class="btn btn-ghost keypad-btn" data-key="5">5</button>
+        <button type="button" class="btn btn-ghost keypad-btn" data-key="6">6</button>
+        <button type="button" class="btn btn-ghost keypad-btn" data-key="1">1</button>
+        <button type="button" class="btn btn-ghost keypad-btn" data-key="2">2</button>
+        <button type="button" class="btn btn-ghost keypad-btn" data-key="3">3</button>
+        <button type="button" class="btn btn-ghost keypad-btn" data-key="0">0</button>
+        <button type="button" class="btn btn-ghost keypad-btn" data-key=".">.</button>
+        <button type="button" class="btn btn-ghost keypad-btn" data-key="BACK">⌫</button>
+        <button type="button" class="btn btn-ghost keypad-btn keypad-clear" data-key="CLEAR">Clear</button>
+      </div>
+      <div class="tender-change-box">
+        <span>Change Due</span>
+        <strong class="mono" id="tender-change">GHS 0.00</strong>
+      </div>
+    </div>
+    <div id="momo-tender-section" hidden>
+      <div id="momo-offline-warning" class="alert-banner alert-banner-warn" hidden>
+        <strong>Offline mode:</strong> Live Mobile Money confirmation is unavailable offline. Accept Cash or authorize a Supervisor Override with verified customer SMS proof.
+      </div>
+      <label class="field-label">Mobile Money Provider
+        <select id="momo-provider">
+          <option value="simulator">Esisama MoMo Simulator</option>
+          <option value="hubtel">Hubtel MoMo</option>
+          <option value="paystack">Paystack MoMo</option>
+        </select>
+      </label>
+      <label class="field-label">Customer Phone
+        <input type="tel" id="momo-phone" placeholder="e.g. 0241234567" />
+      </label>
+      <label class="field-label">Transaction Reference / ID
+        <input type="text" id="momo-reference" placeholder="e.g. MOMO-948271625" />
+      </label>
+      <div class="card-actions mb-12">
+        <button type="button" class="btn btn-ghost btn-sm" id="momo-initiate-btn">Send MoMo Prompt</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="momo-poll-btn" disabled>Check Status</button>
+      </div>
+      <div class="momo-status-box mono" id="momo-status-box">Status: Not initiated (strict confirmation required)</div>
+      <label class="checkbox-row b2b-toggle-row">
+        <input type="checkbox" id="momo-override-toggle" />
+        <span>Supervisor Override (Release before live confirmation)</span>
+      </label>
+      <div id="momo-override-fields" class="form-grid" hidden>
+        <label class="field-label">Override Reason (Required)
+          <input type="text" id="momo-override-reason" placeholder="e.g. Customer showed Telco SMS TXN #..." />
+        </label>
+        <div id="momo-override-sup-auth" class="form-grid">
+          <label class="field-label">Supervisor ID
+            <input type="text" id="momo-sup-id" autocomplete="off" />
+          </label>
+          <label class="field-label">Supervisor PIN
+            <input type="password" inputmode="numeric" id="momo-sup-pin" autocomplete="off" />
+          </label>
+        </div>
+      </div>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-primary btn-charge" id="confirm-sale-btn">Complete Sale &amp; Print</button>
+    </div>
+  </dialog>
+
+  <!-- VOID SALE MODAL -->
+  <dialog id="void-dialog" aria-labelledby="void-dialog-title">
+    <div class="dialog-head">
+      <h1 id="void-dialog-title">Void Sale</h1>
+      <button type="button" class="btn btn-ghost btn-sm" id="void-dialog-close">Esc</button>
+    </div>
+    <p class="muted" id="void-sale-label"></p>
+    <label class="field-label">Void Reason (Required)
+      <input type="text" id="void-reason-input" placeholder="e.g. Duplicate ring-up" />
+    </label>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-ghost" id="void-cancel-btn">Cancel</button>
+      <button type="button" class="btn btn-danger" id="void-confirm-btn">Confirm Void</button>
+    </div>
+  </dialog>
+
+  <!-- RETURN / CREDIT NOTE MODAL -->
+  <dialog id="return-dialog" aria-labelledby="return-dialog-title">
+    <div class="dialog-head">
+      <h1 id="return-dialog-title">Create Return &amp; Credit Note</h1>
+      <button type="button" class="btn btn-ghost btn-sm" id="return-dialog-close">Esc</button>
+    </div>
+    <p class="muted" id="return-sale-label"></p>
+    <div id="return-items-list" class="form-grid"></div>
+    <label class="field-label mt-16">Return Reason (Required)
+      <input type="text" id="return-reason-input" placeholder="e.g. Defective item" />
+    </label>
+    <label class="checkbox-row b2b-toggle-row">
+      <input type="checkbox" id="return-restock-check" checked />
+      <span>Restock returned quantities into branch inventory</span>
+    </label>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-ghost" id="return-cancel-btn">Cancel</button>
+      <button type="button" class="btn btn-primary" id="return-confirm-btn">Issue Credit Note</button>
+    </div>
+  </dialog>
+
+  <!-- STOCK ADJUSTMENT MODAL -->
+  <dialog id="stock-adjust-dialog" aria-labelledby="stock-adjust-title">
+    <div class="dialog-head">
+      <h1 id="stock-adjust-title">Adjust Stock</h1>
+      <button type="button" class="btn btn-ghost btn-sm" id="stock-adjust-cancel">Esc</button>
+    </div>
+    <p class="muted" id="stock-adjust-product-label"></p>
+    <label class="field-label">Movement Type
+      <select id="stock-adjust-type">
+        <option value="RESTOCK">Restock (+)</option>
+        <option value="STOCK_COUNT_RECONCILIATION">Stock Count Reconciliation (+/-)</option>
+        <option value="DAMAGED">Damaged (-)</option>
+        <option value="EXPIRED">Expired (-)</option>
+        <option value="ADJUSTMENT">Manual Adjustment (+/-)</option>
+      </select>
+    </label>
+    <label class="field-label">Quantity
+      <input type="number" step="1" id="stock-adjust-qty" value="1" />
+    </label>
+    <label class="field-label">Reason (Required)
+      <input type="text" id="stock-adjust-reason" placeholder="e.g. Physical shelf count, Supplier delivery" />
+    </label>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-ghost" id="stock-adjust-close">Cancel</button>
+      <button type="button" class="btn btn-primary" id="stock-adjust-save">Save Adjustment</button>
+    </div>
+  </dialog>
+
+  <!-- OPEN SHIFT MODAL -->
+  <dialog id="shift-dialog" aria-labelledby="shift-dialog-title">
+    <h1 id="shift-dialog-title">Open Cashier Shift</h1>
+    <label class="field-label">Opening Float (GHS)
+      <input type="number" step="0.01" min="0" id="opening-float-input" value="0.00" autofocus />
+    </label>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-ghost" id="shift-dialog-cancel">Cancel</button>
+      <button type="button" class="btn btn-primary" id="shift-dialog-confirm">Confirm Open Shift</button>
+    </div>
+  </dialog>
+
+  <!-- RESUME SHIFT CONFIRMATION MODAL -->
+  <dialog id="resume-shift-dialog" aria-labelledby="resume-shift-title">
+    <h1 id="resume-shift-title">Resume Open Shift</h1>
+    <p class="muted" id="resume-shift-desc">Confirm resuming your open shift on this terminal.</p>
+    <div id="resume-override-fields" class="form-grid" hidden>
+      <label class="field-label">Supervisor ID
+        <input type="text" id="resume-sup-id" autocomplete="off" />
+      </label>
+      <label class="field-label">Supervisor PIN
+        <input type="password" inputmode="numeric" id="resume-sup-pin" placeholder="Enter Supervisor PIN" autocomplete="off" />
+      </label>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-ghost" id="resume-dialog-cancel">Cancel</button>
+      <button type="button" class="btn btn-primary" id="resume-dialog-confirm">Confirm Resume</button>
+    </div>
+  </dialog>
+
+  <!-- CASH MOVEMENT CONFIRMATION MODAL -->
+  <dialog id="paidout-dialog" aria-labelledby="paidout-dialog-title">
+    <h1 id="paidout-dialog-title">Record Cash Movement</h1>
+    <p class="muted">Record cash paid in, paid out, or dropped to safe during your open shift.</p>
+    <div class="form-grid">
+      <label class="field-label">Movement Type
+        <select id="paidout-type-select">
+          <option value="PAID_OUT">Cash Paid Out (-)</option>
+          <option value="PAID_IN">Cash Paid In (+)</option>
+          <option value="DROP">Safe Drop (-)</option>
+        </select>
+      </label>
+      <label class="field-label">Amount (GHS)
+        <input type="number" step="0.01" min="0.01" id="paidout-amount-input" placeholder="0.00" autofocus />
+      </label>
+      <label class="field-label">Reference / Reason
+        <input type="text" id="paidout-ref-input" placeholder="e.g. Petty cash expense" />
+      </label>
+      <div id="paidout-sup-fields" class="form-grid" hidden>
+        <label class="field-label">Supervisor ID (Required)
+          <input type="text" id="paidout-sup-id" autocomplete="off" />
+        </label>
+        <label class="field-label">Supervisor PIN
+          <input type="password" inputmode="numeric" id="paidout-sup-pin" placeholder="Enter Supervisor PIN" autocomplete="off" />
+        </label>
+      </div>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-ghost" id="paidout-dialog-cancel">Cancel</button>
+      <button type="button" class="btn btn-primary" id="paidout-dialog-confirm">Confirm Movement</button>
+    </div>
+  </dialog>
+
+  <!-- CLOSE SHIFT CONFIRMATION MODAL -->
+  <dialog id="close-shift-dialog" aria-labelledby="close-shift-title">
+    <h1 id="close-shift-title">Close Shift &amp; Generate Z-Report</h1>
+    <p class="muted">Count the physical cash in the drawer before closing this shift. This action cannot be undone.</p>
+    <label class="field-label">Counted Cash in Drawer (GHS)
+      <input type="number" step="0.01" min="0" id="closing-cash-input" value="0.00" autofocus />
+    </label>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-ghost" id="close-shift-cancel">Cancel</button>
+      <button type="button" class="btn btn-danger" id="close-shift-confirm">Confirm Close Shift</button>
+    </div>
+  </dialog>
+
+  <!-- THERMAL RECEIPT PREVIEW MODAL -->
+  <dialog id="receipt-dialog" aria-labelledby="receipt-dialog-title">
+    <div class="dialog-head">
+      <h1 id="receipt-dialog-title">Thermal Receipt Preview</h1>
+      <button type="button" class="btn btn-ghost btn-sm" id="receipt-close-btn">Esc</button>
+    </div>
+    <div class="receipt-paper" id="receipt-paper"></div>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-ghost" id="receipt-cancel-btn">Cancel</button>
+      <button type="button" class="btn btn-primary" id="receipt-print-btn" autofocus>Print Receipt (Enter)</button>
+    </div>
+  </dialog>
+
+  <!-- IDLE LOCK PIN MODAL -->
+  <dialog id="auth-dialog" aria-labelledby="auth-title" closedby="none">
+    <div class="dialog-head">
+      <h1 id="auth-title">Terminal Locked</h1>
+      <span class="badge badge-gold">Idle Lock</span>
+    </div>
+    <p class="muted auth-subtitle">Enter PIN to resume your session, or sign out to switch cashiers.</p>
+    <label class="field-label">Cashier
+      <select id="auth-cashier-select"></select>
+    </label>
+    <label class="field-label auth-pin-field">PIN
+      <input type="password" inputmode="numeric" id="auth-pin-input" placeholder="Enter PIN" autocomplete="off" autofocus />
+    </label>
+    <div class="auth-error" id="auth-error" aria-live="assertive"></div>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-ghost" id="auth-signout-btn">Sign Out</button>
+      <button type="button" class="btn btn-primary" id="auth-login-btn">Unlock</button>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" popover="manual" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

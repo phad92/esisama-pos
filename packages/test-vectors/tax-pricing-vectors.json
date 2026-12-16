@@ -1,0 +1,413 @@
+{
+  "schema_version": 1,
+  "description": "Shared cross-language Ghana Act 1151 and effective-dated tax, pricing, discount, and return vectors verified by both Vitest (TypeScript) and Pytest (Python).",
+  "rounding_rule": "PER_LINE_HALF_UP_PESEWA",
+  "vectors": [
+    {
+      "id": "GH-EXCL-01",
+      "description": "Exclusive standard single line (GHS 1000.00)",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": false,
+      "order_discount_minor": 0,
+      "items": [{ "unit_price_minor": 100000, "quantity": 1, "discount_minor": 0, "tax_class": "standard" }],
+      "expected": {
+        "lines": [{ "subtotal_minor": 100000, "discount_minor": 0, "net_minor": 100000, "nhil_minor": 2500, "getfund_minor": 2500, "vat_minor": 15000, "line_total_minor": 120000 }],
+        "subtotal_minor": 100000, "discount_minor": 0, "net_minor": 100000, "nhil_minor": 2500, "getfund_minor": 2500, "vat_minor": 15000, "total_minor": 120000
+      }
+    },
+    {
+      "id": "GH-INCL-01",
+      "description": "Inclusive standard single line (GHS 1200.00)",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": true,
+      "order_discount_minor": 0,
+      "items": [{ "unit_price_minor": 120000, "quantity": 1, "discount_minor": 0, "tax_class": "standard" }],
+      "expected": {
+        "lines": [{ "subtotal_minor": 120000, "discount_minor": 0, "net_minor": 100000, "nhil_minor": 2500, "getfund_minor": 2500, "vat_minor": 15000, "line_total_minor": 120000 }],
+        "subtotal_minor": 120000, "discount_minor": 0, "net_minor": 100000, "nhil_minor": 2500, "getfund_minor": 2500, "vat_minor": 15000, "total_minor": 120000
+      }
+    },
+    {
+      "id": "GH-EXCL-02",
+      "description": "Zero price item produces zero tax and zero total",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": false,
+      "order_discount_minor": 0,
+      "items": [{ "unit_price_minor": 0, "quantity": 1, "discount_minor": 0, "tax_class": "standard" }],
+      "expected": {
+        "lines": [{ "subtotal_minor": 0, "discount_minor": 0, "net_minor": 0, "nhil_minor": 0, "getfund_minor": 0, "vat_minor": 0, "line_total_minor": 0 }],
+        "subtotal_minor": 0, "discount_minor": 0, "net_minor": 0, "nhil_minor": 0, "getfund_minor": 0, "vat_minor": 0, "total_minor": 0
+      }
+    },
+    {
+      "id": "GH-INCL-02",
+      "description": "Inclusive 1 pesewa edge case preserves exact sum invariant",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": true,
+      "order_discount_minor": 0,
+      "items": [{ "unit_price_minor": 1, "quantity": 1, "discount_minor": 0, "tax_class": "standard" }],
+      "expected": {
+        "lines": [{ "subtotal_minor": 1, "discount_minor": 0, "net_minor": 1, "nhil_minor": 0, "getfund_minor": 0, "vat_minor": 0, "line_total_minor": 1 }],
+        "subtotal_minor": 1, "discount_minor": 0, "net_minor": 1, "nhil_minor": 0, "getfund_minor": 0, "vat_minor": 0, "total_minor": 1
+      }
+    },
+    {
+      "id": "GH-EXCL-HALFUP-01",
+      "description": "Exclusive 20 pesewas: 2.5% = 0.5 pesewa rounds half-up to 1",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": false,
+      "order_discount_minor": 0,
+      "items": [{ "unit_price_minor": 20, "quantity": 1, "discount_minor": 0, "tax_class": "standard" }],
+      "expected": {
+        "lines": [{ "subtotal_minor": 20, "discount_minor": 0, "net_minor": 20, "nhil_minor": 1, "getfund_minor": 1, "vat_minor": 3, "line_total_minor": 25 }],
+        "subtotal_minor": 20, "discount_minor": 0, "net_minor": 20, "nhil_minor": 1, "getfund_minor": 1, "vat_minor": 3, "total_minor": 25
+      }
+    },
+    {
+      "id": "GH-EXCL-HALFUP-02",
+      "description": "Exclusive 19 pesewas: 2.5% = 0.475 rounds down to 0, 15% = 2.85 rounds to 3",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": false,
+      "order_discount_minor": 0,
+      "items": [{ "unit_price_minor": 19, "quantity": 1, "discount_minor": 0, "tax_class": "standard" }],
+      "expected": {
+        "lines": [{ "subtotal_minor": 19, "discount_minor": 0, "net_minor": 19, "nhil_minor": 0, "getfund_minor": 0, "vat_minor": 3, "line_total_minor": 22 }],
+        "subtotal_minor": 19, "discount_minor": 0, "net_minor": 19, "nhil_minor": 0, "getfund_minor": 0, "vat_minor": 3, "total_minor": 22
+      }
+    },
+    {
+      "id": "GH-EXCL-HALFUP-03",
+      "description": "Exclusive 60 pesewas: 2.5% = 1.5 rounds half-up to 2 (not banker's even)",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": false,
+      "order_discount_minor": 0,
+      "items": [{ "unit_price_minor": 60, "quantity": 1, "discount_minor": 0, "tax_class": "standard" }],
+      "expected": {
+        "lines": [{ "subtotal_minor": 60, "discount_minor": 0, "net_minor": 60, "nhil_minor": 2, "getfund_minor": 2, "vat_minor": 9, "line_total_minor": 73 }],
+        "subtotal_minor": 60, "discount_minor": 0, "net_minor": 60, "nhil_minor": 2, "getfund_minor": 2, "vat_minor": 9, "total_minor": 73
+      }
+    },
+    {
+      "id": "GH-EXCL-HALFUP-04",
+      "description": "Exclusive 10 pesewas: 15% VAT = 1.5 rounds half-up to 2",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": false,
+      "order_discount_minor": 0,
+      "items": [{ "unit_price_minor": 10, "quantity": 1, "discount_minor": 0, "tax_class": "standard" }],
+      "expected": {
+        "lines": [{ "subtotal_minor": 10, "discount_minor": 0, "net_minor": 10, "nhil_minor": 0, "getfund_minor": 0, "vat_minor": 2, "line_total_minor": 12 }],
+        "subtotal_minor": 10, "discount_minor": 0, "net_minor": 10, "nhil_minor": 0, "getfund_minor": 0, "vat_minor": 2, "total_minor": 12
+      }
+    },
+    {
+      "id": "GH-INCL-HALFUP-01",
+      "description": "Inclusive 99 pesewas: approx_net = 82.5 rounds half-up to 83",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": true,
+      "order_discount_minor": 0,
+      "items": [{ "unit_price_minor": 99, "quantity": 1, "discount_minor": 0, "tax_class": "standard" }],
+      "expected": {
+        "lines": [{ "subtotal_minor": 99, "discount_minor": 0, "net_minor": 83, "nhil_minor": 2, "getfund_minor": 2, "vat_minor": 12, "line_total_minor": 99 }],
+        "subtotal_minor": 99, "discount_minor": 0, "net_minor": 83, "nhil_minor": 2, "getfund_minor": 2, "vat_minor": 12, "total_minor": 99
+      }
+    },
+    {
+      "id": "GH-INCL-HALFUP-02",
+      "description": "Inclusive 100 pesewas: net absorbs 1-pesewa remainder to keep exact total",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": true,
+      "order_discount_minor": 0,
+      "items": [{ "unit_price_minor": 100, "quantity": 1, "discount_minor": 0, "tax_class": "standard" }],
+      "expected": {
+        "lines": [{ "subtotal_minor": 100, "discount_minor": 0, "net_minor": 84, "nhil_minor": 2, "getfund_minor": 2, "vat_minor": 12, "line_total_minor": 100 }],
+        "subtotal_minor": 100, "discount_minor": 0, "net_minor": 84, "nhil_minor": 2, "getfund_minor": 2, "vat_minor": 12, "total_minor": 100
+      }
+    },
+    {
+      "id": "GH-INCL-HALFUP-03",
+      "description": "Inclusive 101 pesewas: VAT 12.6 rounds to 13",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": true,
+      "order_discount_minor": 0,
+      "items": [{ "unit_price_minor": 101, "quantity": 1, "discount_minor": 0, "tax_class": "standard" }],
+      "expected": {
+        "lines": [{ "subtotal_minor": 101, "discount_minor": 0, "net_minor": 84, "nhil_minor": 2, "getfund_minor": 2, "vat_minor": 13, "line_total_minor": 101 }],
+        "subtotal_minor": 101, "discount_minor": 0, "net_minor": 84, "nhil_minor": 2, "getfund_minor": 2, "vat_minor": 13, "total_minor": 101
+      }
+    },
+    {
+      "id": "GH-INCL-HALFUP-04",
+      "description": "Inclusive 333 pesewas: approx_net = 277.5 rounds half-up to 278",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": true,
+      "order_discount_minor": 0,
+      "items": [{ "unit_price_minor": 333, "quantity": 1, "discount_minor": 0, "tax_class": "standard" }],
+      "expected": {
+        "lines": [{ "subtotal_minor": 333, "discount_minor": 0, "net_minor": 277, "nhil_minor": 7, "getfund_minor": 7, "vat_minor": 42, "line_total_minor": 333 }],
+        "subtotal_minor": 333, "discount_minor": 0, "net_minor": 277, "nhil_minor": 7, "getfund_minor": 7, "vat_minor": 42, "total_minor": 333
+      }
+    },
+    {
+      "id": "GH-INCL-HALFUP-05",
+      "description": "Inclusive 1999 pesewas (GHS 19.99)",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": true,
+      "order_discount_minor": 0,
+      "items": [{ "unit_price_minor": 1999, "quantity": 1, "discount_minor": 0, "tax_class": "standard" }],
+      "expected": {
+        "lines": [{ "subtotal_minor": 1999, "discount_minor": 0, "net_minor": 1665, "nhil_minor": 42, "getfund_minor": 42, "vat_minor": 250, "line_total_minor": 1999 }],
+        "subtotal_minor": 1999, "discount_minor": 0, "net_minor": 1665, "nhil_minor": 42, "getfund_minor": 42, "vat_minor": 250, "total_minor": 1999
+      }
+    },
+    {
+      "id": "GH-EXEMPT-01",
+      "description": "Exempt item carries zero NHIL, GETFund, and VAT",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": false,
+      "order_discount_minor": 0,
+      "items": [{ "unit_price_minor": 15000, "quantity": 2, "discount_minor": 0, "tax_class": "exempt" }],
+      "expected": {
+        "lines": [{ "subtotal_minor": 30000, "discount_minor": 0, "net_minor": 30000, "nhil_minor": 0, "getfund_minor": 0, "vat_minor": 0, "line_total_minor": 30000 }],
+        "subtotal_minor": 30000, "discount_minor": 0, "net_minor": 30000, "nhil_minor": 0, "getfund_minor": 0, "vat_minor": 0, "total_minor": 30000
+      }
+    },
+    {
+      "id": "GH-ZERO-01",
+      "description": "Zero-rated item with line discount (inclusive)",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": true,
+      "order_discount_minor": 0,
+      "items": [{ "unit_price_minor": 15000, "quantity": 3, "discount_minor": 5000, "tax_class": "zero-rate" }],
+      "expected": {
+        "lines": [{ "subtotal_minor": 45000, "discount_minor": 5000, "net_minor": 40000, "nhil_minor": 0, "getfund_minor": 0, "vat_minor": 0, "line_total_minor": 40000 }],
+        "subtotal_minor": 45000, "discount_minor": 5000, "net_minor": 40000, "nhil_minor": 0, "getfund_minor": 0, "vat_minor": 0, "total_minor": 40000
+      }
+    },
+    {
+      "id": "GH-LINEDISC-01",
+      "description": "Exclusive line discount deducted before tax",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": false,
+      "order_discount_minor": 0,
+      "items": [{ "unit_price_minor": 5000, "quantity": 3, "discount_minor": 3000, "tax_class": "standard" }],
+      "expected": {
+        "lines": [{ "subtotal_minor": 15000, "discount_minor": 3000, "net_minor": 12000, "nhil_minor": 300, "getfund_minor": 300, "vat_minor": 1800, "line_total_minor": 14400 }],
+        "subtotal_minor": 15000, "discount_minor": 3000, "net_minor": 12000, "nhil_minor": 300, "getfund_minor": 300, "vat_minor": 1800, "total_minor": 14400
+      }
+    },
+    {
+      "id": "GH-LINEDISC-02",
+      "description": "100% line discount yields zero net, tax, and total",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": true,
+      "order_discount_minor": 0,
+      "items": [{ "unit_price_minor": 6000, "quantity": 2, "discount_minor": 12000, "tax_class": "standard" }],
+      "expected": {
+        "lines": [{ "subtotal_minor": 12000, "discount_minor": 12000, "net_minor": 0, "nhil_minor": 0, "getfund_minor": 0, "vat_minor": 0, "line_total_minor": 0 }],
+        "subtotal_minor": 12000, "discount_minor": 12000, "net_minor": 0, "nhil_minor": 0, "getfund_minor": 0, "vat_minor": 0, "total_minor": 0
+      }
+    },
+    {
+      "id": "GH-LINEDISC-03",
+      "description": "Inclusive multi-qty line with discount (1249.95 VAT rounds to 1250)",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": true,
+      "order_discount_minor": 0,
+      "items": [{ "unit_price_minor": 6000, "quantity": 2, "discount_minor": 2000, "tax_class": "standard" }],
+      "expected": {
+        "lines": [{ "subtotal_minor": 12000, "discount_minor": 2000, "net_minor": 8334, "nhil_minor": 208, "getfund_minor": 208, "vat_minor": 1250, "line_total_minor": 10000 }],
+        "subtotal_minor": 12000, "discount_minor": 2000, "net_minor": 8334, "nhil_minor": 208, "getfund_minor": 208, "vat_minor": 1250, "total_minor": 10000
+      }
+    },
+    {
+      "id": "GH-BASKET-01",
+      "description": "Multi-line inclusive basket with standard, exempt, and zero-rate lines",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": true,
+      "order_discount_minor": 0,
+      "items": [
+        { "unit_price_minor": 6000, "quantity": 2, "discount_minor": 2000, "tax_class": "standard" },
+        { "unit_price_minor": 5000, "quantity": 1, "discount_minor": 0, "tax_class": "exempt" },
+        { "unit_price_minor": 2500, "quantity": 2, "discount_minor": 500, "tax_class": "zero-rate" }
+      ],
+      "expected": {
+        "lines": [
+          { "subtotal_minor": 12000, "discount_minor": 2000, "net_minor": 8334, "nhil_minor": 208, "getfund_minor": 208, "vat_minor": 1250, "line_total_minor": 10000 },
+          { "subtotal_minor": 5000, "discount_minor": 0, "net_minor": 5000, "nhil_minor": 0, "getfund_minor": 0, "vat_minor": 0, "line_total_minor": 5000 },
+          { "subtotal_minor": 5000, "discount_minor": 500, "net_minor": 4500, "nhil_minor": 0, "getfund_minor": 0, "vat_minor": 0, "line_total_minor": 4500 }
+        ],
+        "subtotal_minor": 22000, "discount_minor": 2500, "net_minor": 17834, "nhil_minor": 208, "getfund_minor": 208, "vat_minor": 1250, "total_minor": 19500
+      }
+    },
+    {
+      "id": "GH-BASKET-02",
+      "description": "Multi-line exclusive basket proving per-line rounding (3x 20 pesewas -> NHIL sum 3)",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": false,
+      "order_discount_minor": 0,
+      "items": [
+        { "unit_price_minor": 20, "quantity": 1, "discount_minor": 0, "tax_class": "standard" },
+        { "unit_price_minor": 20, "quantity": 1, "discount_minor": 0, "tax_class": "standard" },
+        { "unit_price_minor": 20, "quantity": 1, "discount_minor": 0, "tax_class": "standard" }
+      ],
+      "expected": {
+        "lines": [
+          { "subtotal_minor": 20, "discount_minor": 0, "net_minor": 20, "nhil_minor": 1, "getfund_minor": 1, "vat_minor": 3, "line_total_minor": 25 },
+          { "subtotal_minor": 20, "discount_minor": 0, "net_minor": 20, "nhil_minor": 1, "getfund_minor": 1, "vat_minor": 3, "line_total_minor": 25 },
+          { "subtotal_minor": 20, "discount_minor": 0, "net_minor": 20, "nhil_minor": 1, "getfund_minor": 1, "vat_minor": 3, "line_total_minor": 25 }
+        ],
+        "subtotal_minor": 60, "discount_minor": 0, "net_minor": 60, "nhil_minor": 3, "getfund_minor": 3, "vat_minor": 9, "total_minor": 75
+      }
+    },
+    {
+      "id": "GH-ORDERDISC-01",
+      "description": "Order discount evenly allocated across two equal inclusive lines",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": true,
+      "order_discount_minor": 2400,
+      "items": [
+        { "unit_price_minor": 12000, "quantity": 1, "discount_minor": 0, "tax_class": "standard" },
+        { "unit_price_minor": 12000, "quantity": 1, "discount_minor": 0, "tax_class": "standard" }
+      ],
+      "expected": {
+        "lines": [
+          { "subtotal_minor": 12000, "discount_minor": 1200, "net_minor": 9000, "nhil_minor": 225, "getfund_minor": 225, "vat_minor": 1350, "line_total_minor": 10800 },
+          { "subtotal_minor": 12000, "discount_minor": 1200, "net_minor": 9000, "nhil_minor": 225, "getfund_minor": 225, "vat_minor": 1350, "line_total_minor": 10800 }
+        ],
+        "subtotal_minor": 24000, "discount_minor": 2400, "net_minor": 18000, "nhil_minor": 450, "getfund_minor": 450, "vat_minor": 2700, "total_minor": 21600
+      }
+    },
+    {
+      "id": "GH-ORDERDISC-02",
+      "description": "Order discount 100 pesewas largest-remainder tie-break across 3 equal lines (34, 33, 33)",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": false,
+      "order_discount_minor": 100,
+      "items": [
+        { "unit_price_minor": 10000, "quantity": 1, "discount_minor": 0, "tax_class": "standard" },
+        { "unit_price_minor": 10000, "quantity": 1, "discount_minor": 0, "tax_class": "standard" },
+        { "unit_price_minor": 10000, "quantity": 1, "discount_minor": 0, "tax_class": "standard" }
+      ],
+      "expected": {
+        "lines": [
+          { "subtotal_minor": 10000, "discount_minor": 34, "net_minor": 9966, "nhil_minor": 249, "getfund_minor": 249, "vat_minor": 1495, "line_total_minor": 11959 },
+          { "subtotal_minor": 10000, "discount_minor": 33, "net_minor": 9967, "nhil_minor": 249, "getfund_minor": 249, "vat_minor": 1495, "line_total_minor": 11960 },
+          { "subtotal_minor": 10000, "discount_minor": 33, "net_minor": 9967, "nhil_minor": 249, "getfund_minor": 249, "vat_minor": 1495, "line_total_minor": 11960 }
+        ],
+        "subtotal_minor": 30000, "discount_minor": 100, "net_minor": 29900, "nhil_minor": 747, "getfund_minor": 747, "vat_minor": 4485, "total_minor": 35879
+      }
+    },
+    {
+      "id": "GH-ORDERDISC-03",
+      "description": "Combined line discount + proportional order discount across standard and exempt lines",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": true,
+      "order_discount_minor": 3000,
+      "items": [
+        { "unit_price_minor": 10000, "quantity": 1, "discount_minor": 2000, "tax_class": "standard" },
+        { "unit_price_minor": 4000, "quantity": 1, "discount_minor": 0, "tax_class": "exempt" }
+      ],
+      "expected": {
+        "lines": [
+          { "subtotal_minor": 10000, "discount_minor": 4000, "net_minor": 5000, "nhil_minor": 125, "getfund_minor": 125, "vat_minor": 750, "line_total_minor": 6000 },
+          { "subtotal_minor": 4000, "discount_minor": 1000, "net_minor": 3000, "nhil_minor": 0, "getfund_minor": 0, "vat_minor": 0, "line_total_minor": 3000 }
+        ],
+        "subtotal_minor": 14000, "discount_minor": 5000, "net_minor": 8000, "nhil_minor": 125, "getfund_minor": 125, "vat_minor": 750, "total_minor": 9000
+      }
+    },
+    {
+      "id": "GH-HIGHVAL-01",
+      "description": "High-value inclusive sale GHS 10,000.00 (1,000,000 pesewas)",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": true,
+      "order_discount_minor": 0,
+      "items": [{ "unit_price_minor": 250000, "quantity": 4, "discount_minor": 0, "tax_class": "standard" }],
+      "expected": {
+        "lines": [{ "subtotal_minor": 1000000, "discount_minor": 0, "net_minor": 833334, "nhil_minor": 20833, "getfund_minor": 20833, "vat_minor": 125000, "line_total_minor": 1000000 }],
+        "subtotal_minor": 1000000, "discount_minor": 0, "net_minor": 833334, "nhil_minor": 20833, "getfund_minor": 20833, "vat_minor": 125000, "total_minor": 1000000
+      }
+    },
+    {
+      "id": "GH-EFFDATE-01",
+      "description": "Effective-dated alternate tax rate config (12.5% VAT + 2.5% NHIL + 2.5% GETFund)",
+      "mode": "sale",
+      "tax_config": { "code": "GH_ALT_RATE_TEST", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1250 },
+      "prices_include_tax": false,
+      "order_discount_minor": 0,
+      "items": [{ "unit_price_minor": 10000, "quantity": 2, "discount_minor": 0, "tax_class": "standard" }],
+      "expected": {
+        "lines": [{ "subtotal_minor": 20000, "discount_minor": 0, "net_minor": 20000, "nhil_minor": 500, "getfund_minor": 500, "vat_minor": 2500, "line_total_minor": 23500 }],
+        "subtotal_minor": 20000, "discount_minor": 0, "net_minor": 20000, "nhil_minor": 500, "getfund_minor": 500, "vat_minor": 2500, "total_minor": 23500
+      }
+    },
+    {
+      "id": "GH-RETURN-FULL-01",
+      "description": "Full return of inclusive discounted standard sale",
+      "mode": "return",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": true,
+      "order_discount_minor": 0,
+      "items": [{ "unit_price_minor": 12000, "original_quantity": 2, "return_quantity": 2, "original_discount_minor": 2400, "tax_class": "standard" }],
+      "expected": {
+        "lines": [{ "subtotal_minor": 24000, "discount_minor": 2400, "net_minor": 18000, "nhil_minor": 450, "getfund_minor": 450, "vat_minor": 2700, "line_total_minor": 21600 }],
+        "subtotal_minor": 24000, "discount_minor": 2400, "net_minor": 18000, "nhil_minor": 450, "getfund_minor": 450, "vat_minor": 2700, "total_minor": 21600
+      }
+    },
+    {
+      "id": "GH-RETURN-PARTIAL-01",
+      "description": "Partial return (1 of 3 units) with proportional discount and half-up inclusive tax",
+      "mode": "return",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": true,
+      "order_discount_minor": 0,
+      "items": [{ "unit_price_minor": 6000, "original_quantity": 3, "return_quantity": 1, "original_discount_minor": 300, "tax_class": "standard" }],
+      "expected": {
+        "lines": [{ "subtotal_minor": 6000, "discount_minor": 100, "net_minor": 4916, "nhil_minor": 123, "getfund_minor": 123, "vat_minor": 738, "line_total_minor": 5900 }],
+        "subtotal_minor": 6000, "discount_minor": 100, "net_minor": 4916, "nhil_minor": 123, "getfund_minor": 123, "vat_minor": 738, "total_minor": 5900
+      }
+    },
+    {
+      "id": "GH-RETURN-PARTIAL-02",
+      "description": "Partial return across multi-line exclusive basket (standard + exempt)",
+      "mode": "return",
+      "tax_config": { "code": "GH_ACT_1151_2026", "nhil_bps": 250, "getfund_bps": 250, "vat_bps": 1500 },
+      "prices_include_tax": false,
+      "order_discount_minor": 0,
+      "items": [
+        { "unit_price_minor": 1000, "original_quantity": 5, "return_quantity": 2, "original_discount_minor": 500, "tax_class": "standard" },
+        { "unit_price_minor": 1500, "original_quantity": 2, "return_quantity": 1, "original_discount_minor": 0, "tax_class": "exempt" }
+      ],
+      "expected": {
+        "lines": [
+          { "subtotal_minor": 2000, "discount_minor": 200, "net_minor": 1800, "nhil_minor": 45, "getfund_minor": 45, "vat_minor": 270, "line_total_minor": 2160 },
+          { "subtotal_minor": 1500, "discount_minor": 0, "net_minor": 1500, "nhil_minor": 0, "getfund_minor": 0, "vat_minor": 0, "line_total_minor": 1500 }
+        ],
+        "subtotal_minor": 3500, "discount_minor": 200, "net_minor": 3300, "nhil_minor": 45, "getfund_minor": 45, "vat_minor": 270, "total_minor": 3660
+      }
+    }
+  ]
+}

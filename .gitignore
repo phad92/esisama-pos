@@ -1,0 +1,48 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Python & backend environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+apps/api/.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+apps/api/*.egg-info/
+
+# Environment & secrets
+.env
+_.env
+.env.*
+!.env.example
+
+# Local databases, logs & runtime artifacts
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.esisamabak
+*.wooposbak
+backups/
+logs/
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Desktop packaging outputs (bundled runtime config may contain secrets)
+apps/desktop/release/
+apps/desktop/release-config/
+
+# Playwright & E2E artifacts
+tests/e2e/node_modules/
+tests/e2e/playwright-report/
+tests/e2e/test-results/
+blob-report/

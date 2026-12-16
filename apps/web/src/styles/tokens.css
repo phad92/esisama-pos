@@ -1,0 +1,43 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #f1f5f9;
+  --surface: #ffffff;
+  --surface-2: #f8fafc;
+  --border: #cbd5e1;
+  --text: #0f172a;
+  --muted: #475569;
+  --emerald: #059669;
+  --emerald-hover: #047857;
+  --gold: #d97706;
+  --danger: #dc2626;
+  --radius: 12px;
+}
+
+.dark {
+  --bg: #0b1120;
+  --surface: #111827;
+  --surface-2: #1e293b;
+  --border: #263349;
+  --text: #f1f5f9;
+  --muted: #94a3b8;
+  --emerald: #10b981;
+  --emerald-hover: #059669;
+  --gold: #f59e0b;
+  --danger: #ef4444;
+}
+
+@layer base {
+  body {
+    background-color: var(--bg);
+    color: var(--text);
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+}
+
+.tabular-money {
+  font-family: 'Cascadia Mono', 'Consolas', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}

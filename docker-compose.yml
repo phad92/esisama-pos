@@ -1,0 +1,60 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: esisama-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-esisama}
+      POSTGRES_USER: ${POSTGRES_USER:-esisama}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-esisama_dev_password}
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - esisama_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-esisama} -d ${POSTGRES_DB:-esisama}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  api:
+    # Built from apps/api/Dockerfile (scaffolded by backend engineering).
+    # Build context is repository root so packages/test-vectors/tax-pricing-vectors.json
+    # can be copied/mounted for cross-language Pytest parity verification.
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: esisama-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-esisama}:${POSTGRES_PASSWORD:-esisama_dev_password}@postgres:5432/${POSTGRES_DB:-esisama}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-insecure-jwt-secret-change-in-production}
+      JWT_ACCESS_TTL_MINUTES: ${JWT_ACCESS_TTL_MINUTES:-15}
+      REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
+      ENTITLEMENT_ED25519_PRIVATE_KEY_PEM: ${ENTITLEMENT_ED25519_PRIVATE_KEY_PEM:-}
+      ENTITLEMENT_ED25519_PUBLIC_KEY_PEM: ${ENTITLEMENT_ED25519_PUBLIC_KEY_PEM:-}
+      GRA_EVAT_MODE: ${GRA_EVAT_MODE:-mock}
+      GRA_EVAT_BASE_URL: ${GRA_EVAT_BASE_URL:-}
+      GRA_EVAT_API_KEY: ${GRA_EVAT_API_KEY:-}
+      MOMO_PROVIDER: ${MOMO_PROVIDER:-simulator}
+      MOMO_WEBHOOK_SECRET: ${MOMO_WEBHOOK_SECRET:-dev-momo-webhook-secret}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      - ./packages/test-vectors:/app/packages/test-vectors:ro
+    # Run Alembic migrations before starting Uvicorn:
+    # command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready').read()\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+volumes:
+  esisama_pgdata:

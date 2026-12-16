@@ -1,0 +1,58 @@
+{
+  "name": "@esisama/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/electron/main.js",
+  "description": "Esisama POS Windows Desktop Client (Electron + SQLite WAL)",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "tsc -p tsconfig.json && node dist/electron/start-ui.js",
+    "electron:start": "tsc -p tsconfig.json && electron dist/electron/main.js",
+    "package:win": "node ../../scripts/prepare-package-env.mjs && tsc -p tsconfig.json && electron-builder --win nsis",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.json && node --test dist/tests/*.test.js"
+  },
+  "dependencies": {
+    "@esisama/contracts": "workspace:*",
+    "@esisama/shared-types": "workspace:*",
+    "@esisama/tax-engine": "workspace:*"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.fadron.esisamapos",
+    "productName": "Esisama POS",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "src/ui/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "release-config/app.env",
+        "to": "app.env"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "include": "build/installer.nsh"
+    }
+  }
+}
