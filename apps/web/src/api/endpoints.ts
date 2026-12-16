@@ -15,15 +15,26 @@ import type {
   CreateReturnRequest,
   CreateStockMovementRequest,
   CreateUserRequest,
+  CsvImportCommitResponse,
+  CsvImportPreviewResponse,
   DailyReportSummaryDto,
   InventoryReconciliationAlertDto,
   LoginRequest,
+  OnboardingAuthResult,
+  OnboardingStateDto,
   PatchUserRequest,
   PaymentRecordDto,
+  PlatformCreateTenantRequest,
+  PlatformCreateTenantResponse,
+  PlatformOperatorAuth,
+  PlatformTenantDetailDto,
+  PlatformTenantSummaryDto,
   PriceListDto,
   ProductPriceDto,
   ReconcilePaymentRequest,
   RecordSubscriptionMomoPaymentRequest,
+  RegisterBusinessRequest,
+  RegisterBusinessResponse,
   RegisterDto,
   RegisterTerminalRequest,
   SaleDetailDto,
@@ -38,9 +49,13 @@ import type {
   SyncDeviceStatusDto,
   SyncQuarantineItemDto,
   TaxConfigurationItemDto,
+  TenantSettingsDto,
   TerminalDto,
+  TerminalPairingCodeResponse,
   TerminalSecretIssuedResponse,
+  UpdateOnboardingStateRequest,
   UpdateProductRequest,
+  UpdateTenantSettingsRequest,
   UpsertProductPriceRequest,
   VoidSaleRequest,
 } from '@/types/api';
@@ -171,6 +186,11 @@ export const orgStaffApi = {
     apiClient.request<TerminalDto>(`/terminals/${encodeURIComponent(terminalId)}/revoke`, {
       method: 'POST',
     }),
+  issuePairingCode: (terminalId: string) =>
+    apiClient.request<TerminalPairingCodeResponse>(
+      `/terminals/${encodeURIComponent(terminalId)}/pairing-code`,
+      { method: 'POST' },
+    ),
   listUsers: () => apiClient.request<StaffMemberDto[]>('/users'),
   createUser: (payload: CreateUserRequest) =>
     apiClient.request<StaffMemberDto>('/users', {
@@ -274,4 +294,134 @@ export const subscriptionsApi = {
       body: { terminal_id: terminalId },
       idempotencyKey: generateUuidV7(),
     }),
+};
+
+export const tenantSettingsApi = {
+  get: () => apiClient.request<TenantSettingsDto>('/tenant/settings'),
+  update: (payload: UpdateTenantSettingsRequest) =>
+    apiClient.request<TenantSettingsDto>('/tenant/settings', {
+      method: 'PATCH',
+      body: payload,
+    }),
+};
+
+export const onboardingApi = {
+  register: (payload: RegisterBusinessRequest) =>
+    apiClient.request<RegisterBusinessResponse>('/onboarding/register', {
+      method: 'POST',
+      body: payload,
+      skipAuth: true,
+    }),
+  verifyEmail: (token: string) =>
+    apiClient.request<OnboardingAuthResult>('/onboarding/verify-email', {
+      method: 'POST',
+      body: { token },
+      skipAuth: true,
+    }),
+  resendVerification: (email: string) =>
+    apiClient.request<{ sent: boolean; dev_verification_token?: string }>(
+      '/onboarding/resend-verification',
+      {
+        method: 'POST',
+        body: { email },
+        skipAuth: true,
+      },
+    ),
+  activateOwner: (payload: { token: string; password: string; full_name?: string }) =>
+    apiClient.request<OnboardingAuthResult>('/onboarding/activate-owner', {
+      method: 'POST',
+      body: payload,
+      skipAuth: true,
+    }),
+  getState: () => apiClient.request<OnboardingStateDto>('/onboarding/state'),
+  updateState: (payload: UpdateOnboardingStateRequest) =>
+    apiClient.request<OnboardingStateDto>('/onboarding/state', {
+      method: 'PATCH',
+      body: payload,
+    }),
+};
+
+export const catalogueImportApi = {
+  downloadTemplate: () => apiClient.requestText('/catalogue/import/template'),
+  preview: (payload: { csv_text: string; filename?: string; branch_id?: string | null }) =>
+    apiClient.request<CsvImportPreviewResponse>('/catalogue/import/preview', {
+      method: 'POST',
+      body: payload,
+    }),
+  commit: (
+    payload: { batch_id: string; payload_sha256: string; branch_id?: string | null },
+    idempotencyKey: string = generateUuidV7(),
+  ) =>
+    apiClient.request<CsvImportCommitResponse>('/catalogue/import/commit', {
+      method: 'POST',
+      body: payload,
+      idempotencyKey,
+    }),
+  downloadErrorsCsv: (batchId: string) =>
+    apiClient.requestText(`/catalogue/import/batches/${encodeURIComponent(batchId)}/errors.csv`),
+};
+
+function platformHeaders(auth: PlatformOperatorAuth): Record<string, string> {
+  return {
+    'X-Esisama-Platform-Key': auth.platformKey,
+    'X-Esisama-Operator-Id': auth.operatorId || 'platform-operator',
+  };
+}
+
+export const platformApi = {
+  listTenants: (auth: PlatformOperatorAuth) =>
+    apiClient.request<PlatformTenantSummaryDto[]>('/platform/tenants', {
+      skipAuth: true,
+      headers: platformHeaders(auth),
+    }),
+  getTenant: (auth: PlatformOperatorAuth, tenantId: string) =>
+    apiClient.request<PlatformTenantDetailDto>(`/platform/tenants/${encodeURIComponent(tenantId)}`, {
+      skipAuth: true,
+      headers: platformHeaders(auth),
+    }),
+  createTenant: (auth: PlatformOperatorAuth, payload: PlatformCreateTenantRequest) =>
+    apiClient.request<PlatformCreateTenantResponse>('/platform/tenants', {
+      method: 'POST',
+      body: payload,
+      skipAuth: true,
+      headers: platformHeaders(auth),
+    }),
+  reissueActivationLink: (auth: PlatformOperatorAuth, tenantId: string) =>
+    apiClient.request<{
+      tenant_id: string;
+      owner_email: string;
+      activation_token: string;
+      activation_url: string;
+    }>(`/platform/tenants/${encodeURIComponent(tenantId)}/activation-link`, {
+      method: 'POST',
+      skipAuth: true,
+      headers: platformHeaders(auth),
+    }),
+  suspendTenant: (auth: PlatformOperatorAuth, tenantId: string) =>
+    apiClient.request<{ tenant_id: string; status: string; subscription_status: string | null }>(
+      `/platform/tenants/${encodeURIComponent(tenantId)}/suspend`,
+      {
+        method: 'POST',
+        skipAuth: true,
+        headers: platformHeaders(auth),
+      },
+    ),
+  reactivateTenant: (auth: PlatformOperatorAuth, tenantId: string) =>
+    apiClient.request<{ tenant_id: string; status: string; subscription_status: string | null }>(
+      `/platform/tenants/${encodeURIComponent(tenantId)}/reactivate`,
+      {
+        method: 'POST',
+        skipAuth: true,
+        headers: platformHeaders(auth),
+      },
+    ),
+  revokeTerminal: (auth: PlatformOperatorAuth, tenantId: string, terminalId: string) =>
+    apiClient.request<{ tenant_id: string; terminal_id: string; status: string }>(
+      `/platform/tenants/${encodeURIComponent(tenantId)}/terminals/${encodeURIComponent(terminalId)}/revoke`,
+      {
+        method: 'POST',
+        skipAuth: true,
+        headers: platformHeaders(auth),
+      },
+    ),
 };

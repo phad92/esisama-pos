@@ -10,6 +10,7 @@ import type {
   AuthTokensResponse,
   AuthUserDto,
   LoginRequest,
+  OnboardingStatus,
 } from '@/types/api';
 
 /**
@@ -28,6 +29,13 @@ export const useAuthStore = defineStore('auth', () => {
   const isDemoMode = ref<boolean>(false);
 
   const isAuthenticated = computed(() => accessToken.value !== null && user.value !== null);
+  const onboardingStatus = computed<OnboardingStatus>(() => tenant.value?.onboarding_status ?? 'completed');
+
+  function setOnboardingStatus(status: OnboardingStatus): void {
+    if (tenant.value) {
+      tenant.value = { ...tenant.value, onboarding_status: status };
+    }
+  }
 
   function applySession(session: AuthSessionResponse): void {
     accessToken.value = session.access_token;
@@ -119,6 +127,8 @@ export const useAuthStore = defineStore('auth', () => {
     activeBranchId,
     isDemoMode,
     isAuthenticated,
+    onboardingStatus,
+    setOnboardingStatus,
     hasPermission,
     setActiveBranchId,
     applySession,

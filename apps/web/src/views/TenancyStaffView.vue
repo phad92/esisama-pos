@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { Copy, KeyRound, Plus, ShieldOff, Terminal, UserPlus } from 'lucide-vue-next';
+import { Copy, KeyRound, Link2, Plus, ShieldOff, Terminal, UserPlus } from 'lucide-vue-next';
 import { orgStaffApi } from '@/api/endpoints';
 import { ApiClientError } from '@/api/errors';
 import { useUiStore } from '@/stores/ui';
-import type { CreateUserRequest, TerminalSecretIssuedResponse } from '@/types/api';
+import type {
+  CreateUserRequest,
+  TerminalPairingCodeResponse,
+  TerminalSecretIssuedResponse,
+} from '@/types/api';
 import { formatUtcTimestamp } from '@/utils/datetime';
 import BaseModal from '@/components/BaseModal.vue';
 import StatusBadge from '@/components/StatusBadge.vue';
@@ -19,6 +23,7 @@ const showTerminalModal = ref(false);
 const showStaffModal = ref(false);
 const showPinModal = ref(false);
 const issuedSecretModal = ref<TerminalSecretIssuedResponse | null>(null);
+const issuedPairingCode = ref<TerminalPairingCodeResponse | null>(null);
 const selectedStaffForPin = ref<{ userId: string; name: string } | null>(null);
 const newPinInput = ref('');
 
@@ -123,6 +128,25 @@ const revokeTerminalMutation = useMutation({
   onSuccess: async () => {
     await queryClient.invalidateQueries({ queryKey: ['terminals'] });
     ui.pushToast({ level: 'warning', title: 'Terminal revoked' });
+  },
+});
+
+const issuePairingCodeMutation = useMutation({
+  mutationFn: (terminalId: string) => orgStaffApi.issuePairingCode(terminalId),
+  onSuccess: (res) => {
+    issuedPairingCode.value = res;
+    ui.pushToast({
+      level: 'success',
+      title: `Pairing code ${res.pairing_code} ready`,
+      message: 'Valid for 15 minutes · single use.',
+    });
+  },
+  onError: (err) => {
+    ui.pushToast({
+      level: 'error',
+      title: 'Unable to issue pairing code',
+      message: err instanceof ApiClientError ? err.message : 'Please try again.',
+    });
   },
 });
 
@@ -274,6 +298,26 @@ async function copySecret(): Promise<void> {
         </button>
       </div>
 
+      <div
+        v-if="issuedPairingCode"
+        class="mx-5 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs"
+      >
+        <div>
+          <span class="font-semibold">Pairing code for {{ issuedPairingCode.terminal_code }}: </span>
+          <span class="font-mono text-sm font-bold">{{ issuedPairingCode.pairing_code }}</span>
+          <span class="ml-2 text-[11px] text-esisama-muted">
+            Expires {{ formatUtcTimestamp(issuedPairingCode.expires_at_utc) }}
+          </span>
+        </div>
+        <button
+          type="button"
+          class="rounded border border-esisama-border bg-esisama-surface px-2.5 py-1 text-[11px] font-semibold"
+          @click="issuedPairingCode = null"
+        >
+          Dismiss
+        </button>
+      </div>
+
       <div class="overflow-x-auto">
         <table class="min-w-full divide-y divide-esisama-border text-left text-xs">
           <thead class="bg-esisama-surface-alt text-esisama-muted">
@@ -294,11 +338,26 @@ async function copySecret(): Promise<void> {
               <td class="px-4 py-2.5">{{ term.device_name ?? term.register_code ?? term.register_id.slice(0, 8) }}</td>
               <td class="px-4 py-2.5 font-mono text-[11px] text-esisama-muted">{{ term.key_prefix ?? '—' }}</td>
               <td class="px-4 py-2.5">
-                <StatusBadge :tone="term.status === 'active' ? 'success' : 'danger'" :label="term.status" />
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <StatusBadge :tone="term.status === 'active' ? 'success' : 'danger'" :label="term.status" />
+                  <StatusBadge
+                    v-if="term.status === 'active'"
+                    :tone="term.paired_at_utc ? 'success' : 'warning'"
+                    :label="term.paired_at_utc ? 'paired' : 'unpaired'"
+                  />
+                </div>
               </td>
               <td class="px-4 py-2.5 text-esisama-muted">{{ formatUtcTimestamp(term.last_seen_at_utc) }}</td>
               <td class="px-4 py-2.5 text-right">
                 <div v-if="term.status === 'active'" class="inline-flex gap-2">
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 rounded border border-esisama-emerald px-2 py-1 text-[11px] font-semibold text-esisama-emerald hover:bg-emerald-500/10"
+                    @click="issuePairingCodeMutation.mutate(term.id)"
+                  >
+                    <Link2 class="h-3 w-3" />
+                    <span>Pair Code</span>
+                  </button>
                   <button
                     type="button"
                     class="inline-flex items-center gap-1 rounded border border-esisama-border px-2 py-1 text-[11px] font-semibold hover:border-esisama-emerald"
@@ -338,6 +397,26 @@ async function copySecret(): Promise<void> {
         >
           <UserPlus class="h-3.5 w-3.5" />
           <span>Add Staff</span>
+        </button>
+      </div>
+
+      <div
+        v-if="issuedPairingCode"
+        class="mx-5 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs"
+      >
+        <div>
+          <span class="font-semibold">Pairing code for {{ issuedPairingCode.terminal_code }}: </span>
+          <span class="font-mono text-sm font-bold">{{ issuedPairingCode.pairing_code }}</span>
+          <span class="ml-2 text-[11px] text-esisama-muted">
+            Expires {{ formatUtcTimestamp(issuedPairingCode.expires_at_utc) }}
+          </span>
+        </div>
+        <button
+          type="button"
+          class="rounded border border-esisama-border bg-esisama-surface px-2.5 py-1 text-[11px] font-semibold"
+          @click="issuedPairingCode = null"
+        >
+          Dismiss
         </button>
       </div>
 

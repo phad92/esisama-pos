@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import DeclarativeBase
 
 from app.core.config import Settings, get_settings
+from app.core.uuidv7 import uuid7
 
 
 class Base(DeclarativeBase):
@@ -68,6 +69,46 @@ async def set_tenant_rls(session: AsyncSession, tenant_id: uuid.UUID) -> None:
 async def clear_tenant_rls(session: AsyncSession) -> None:
     """Clear PostgreSQL session-local RLS tenant context."""
     await session.execute(text("SELECT set_config('app.current_tenant_id', '', true)"))
+
+
+async def bootstrap_tenant_record(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID | None = None,
+    slug: str,
+    name: str,
+    country_code: str = "GH",
+    currency_code: str = "GHS",
+    tin: str | None = None,
+    business_type: str | None = None,
+    contact_email: str | None = None,
+    contact_phone: str | None = None,
+) -> uuid.UUID:
+    """
+    Create a tenant record through the restricted SECURITY DEFINER database helper
+    and immediately bind app.current_tenant_id in the active transaction.
+    """
+    tid = tenant_id or uuid7()
+    await session.execute(
+        text(
+            "SELECT bootstrap_tenant_record("
+            ":tenant_id, :slug, :name, :country_code, :currency_code, "
+            ":tin, :business_type, :contact_email, :contact_phone"
+            ")"
+        ),
+        {
+            "tenant_id": tid,
+            "slug": slug,
+            "name": name,
+            "country_code": country_code,
+            "currency_code": currency_code,
+            "tin": tin,
+            "business_type": business_type,
+            "contact_email": contact_email,
+            "contact_phone": contact_phone,
+        },
+    )
+    return tid
 
 
 async def get_db_session() -> AsyncIterator[AsyncSession]:

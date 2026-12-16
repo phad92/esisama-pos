@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { RouterLink } from 'vue-router';
 import { useQuery } from '@tanstack/vue-query';
-import { AlertTriangle, RefreshCw } from 'lucide-vue-next';
+import { AlertTriangle, ArrowRight, RefreshCw } from 'lucide-vue-next';
 import { inventoryApi, reportingApi, salesAuditApi, syncApi } from '@/api/endpoints';
 import { useAuthStore } from '@/stores/auth';
 import { formatUtcTimestamp, todayUtcDateString } from '@/utils/datetime';
@@ -77,6 +78,27 @@ function sumTender(method: 'CASH' | 'MOMO', status: string): number {
 
 <template>
   <div class="space-y-6">
+    <div
+      v-if="auth.onboardingStatus !== 'completed' && auth.hasPermission('settings:manage')"
+      class="flex flex-wrap items-center justify-between gap-3 rounded-esisama border border-emerald-500/40 bg-emerald-500/10 p-4 text-xs"
+    >
+      <div>
+        <p class="font-bold text-emerald-800 dark:text-emerald-200">
+          Finish setting up your shop ({{ auth.onboardingStatus }})
+        </p>
+        <p class="text-esisama-muted">
+          Complete branch, terminal pairing, team PIN, and catalogue checks before going live.
+        </p>
+      </div>
+      <RouterLink
+        to="/onboarding"
+        class="inline-flex items-center gap-1.5 rounded-lg bg-esisama-emerald px-3.5 py-2 font-semibold text-white hover:bg-esisama-emerald-hover"
+      >
+        <span>Continue Setup Wizard</span>
+        <ArrowRight class="h-3.5 w-3.5" />
+      </RouterLink>
+    </div>
+
     <div class="flex flex-wrap items-center justify-between gap-4">
       <div>
         <h1 class="text-xl font-bold tracking-tight">Dashboard & Daily Reports</h1>

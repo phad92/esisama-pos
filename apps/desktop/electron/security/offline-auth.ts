@@ -54,12 +54,16 @@ export function effectiveOfflineTtlMs(options: OfflineAuthOptions = {}): number 
 }
 
 export class OfflineAuthService {
+  private readonly getSecret: () => string;
+
   constructor(
     private readonly db: DatabaseSync,
     private readonly clockGuard: MonotonicClockGuard,
-    private readonly terminalSecret: string,
+    terminalSecret: string | (() => string),
     private readonly options: OfflineAuthOptions = {},
-  ) {}
+  ) {
+    this.getSecret = typeof terminalSecret === 'function' ? terminalSecret : () => terminalSecret;
+  }
 
   authenticateOffline(
     cashierId: string,
@@ -112,7 +116,7 @@ export class OfflineAuthService {
         expectedBuf.length === candidateBuf.length &&
         crypto.timingSafeEqual(expectedBuf, candidateBuf);
     } else {
-      const candidateHex = deriveOfflinePinVerifier(pin, salt, this.terminalSecret);
+      const candidateHex = deriveOfflinePinVerifier(pin, salt, this.getSecret());
       const expectedBuf = Buffer.from(storedVerifier, 'hex');
       const candidateBuf = Buffer.from(candidateHex, 'hex');
       matches =

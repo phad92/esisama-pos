@@ -8,9 +8,16 @@ from app.modules.access.models import (
     UserRole,
 )
 from app.modules.audit.models import AuditEvent, Customer
-from app.modules.branches.models import Branch, Register, Terminal, TerminalCredential
+from app.modules.branches.models import (
+    Branch,
+    Register,
+    Terminal,
+    TerminalCredential,
+    TerminalPairingCode,
+)
 from app.modules.cash_management.models import CashMovement, CashShift
 from app.modules.catalogue.models import (
+    CatalogueImportBatch,
     Category,
     PriceList,
     Product,
@@ -27,6 +34,7 @@ from app.modules.inventory.models import (
     StockBalance,
     StockMovement,
 )
+from app.modules.onboarding.models import EmailVerificationToken, OwnerActivationToken
 from app.modules.payments.models import (
     Payment,
     PaymentAllocation,
@@ -67,13 +75,16 @@ __all__ = [
     "Branch",
     "CashMovement",
     "CashShift",
+    "CatalogueImportBatch",
     "Category",
     "Customer",
+    "EmailVerificationToken",
     "EntitlementSnapshot",
     "FiscalSubmission",
     "FiscalSubmissionAttempt",
     "IdempotencyRecord",
     "InventoryReconciliationAlert",
+    "OwnerActivationToken",
     "Payment",
     "PaymentAllocation",
     "PaymentEvent",
@@ -114,6 +125,7 @@ __all__ = [
     "TenantSettings",
     "Terminal",
     "TerminalCredential",
+    "TerminalPairingCode",
     "User",
     "UserRole",
     "Void",

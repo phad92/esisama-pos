@@ -14,6 +14,9 @@ const state = {
   connectorSettings: { apiUrl: null, hasTerminalSecret: false },
   terminalIdentity: null,
   outboxDiagnostics: null,
+  needsOnboarding: false,
+  onboardingReadiness: null,
+  manualOnboardingOpen: false,
 };
 
 const IDLE_LOCK_MS = 5 * 60 * 1000;
@@ -416,6 +419,8 @@ async function refreshState() {
   state.connectorSettings = data.connectorSettings || { apiUrl: null, hasTerminalSecret: false };
   state.terminalIdentity = data.terminalIdentity || null;
   state.outboxDiagnostics = data.outboxDiagnostics || null;
+  state.needsOnboarding = Boolean(data.needsOnboarding);
+  state.onboardingReadiness = data.onboardingReadiness || null;
 
   if (state.terminalIdentity) {
     const metaText = `${state.terminalIdentity.branchCode} · ${state.terminalIdentity.terminalCode} · Offline-First SQLite WAL`;
@@ -577,9 +582,80 @@ async function refreshState() {
   renderCatalogPage();
   renderCart();
 
+  const onboardingPage = document.getElementById('onboarding-page');
   const loginPage = document.getElementById('login-page');
   const posShell = document.getElementById('pos-shell');
   const authDialog = document.getElementById('auth-dialog');
+
+  const renderOnboardingWizard = () => {
+    const r = state.onboardingReadiness;
+    if (!r) return;
+    const apiInput = document.getElementById('onb-api-url');
+    if (apiInput && r.apiUrl && !apiInput.dataset.dirty) {
+      apiInput.value = r.apiUrl;
+    }
+    const metaEl = document.getElementById('onb-terminal-meta');
+    if (metaEl && r.terminalIdentity) {
+      metaEl.textContent = r.paired
+        ? `${r.terminalIdentity.branchCode} · ${r.terminalIdentity.terminalCode} · Paired`
+        : 'Activate Physical Till · Offline-First SQLite';
+    }
+    const pairedBadge = document.getElementById('onb-badge-paired');
+    if (pairedBadge) {
+      pairedBadge.textContent = r.paired ? 'Paired' : 'Pending';
+      pairedBadge.className = `badge ${r.paired ? 'badge-ok' : 'badge-warn'}`;
+    }
+    const syncBtn = document.getElementById('onb-sync-btn');
+    if (syncBtn) syncBtn.disabled = !r.paired;
+    const syncBadge = document.getElementById('onb-badge-sync');
+    if (syncBadge) {
+      const ok = r.syncedCashierCount > 0;
+      syncBadge.textContent = ok ? 'Synced' : 'Waiting';
+      syncBadge.className = `badge ${ok ? 'badge-ok' : 'badge-warn'}`;
+    }
+    const syncSum = document.getElementById('onb-sync-summary');
+    if (syncSum) {
+      syncSum.textContent = `${r.syncedCatalogueCount} product(s) · ${r.syncedCashierCount} cashier(s) · Entitlement ${r.entitlementMode || 'UNCHECKED'}`;
+    }
+    const hwBadge = document.getElementById('onb-badge-hw');
+    if (hwBadge) {
+      hwBadge.textContent = r.hardwareTested ? 'Tested' : 'Optional';
+      hwBadge.className = `badge ${r.hardwareTested ? 'badge-ok' : 'badge-warn'}`;
+    }
+    const readyBadge = document.getElementById('onb-badge-ready');
+    if (readyBadge) {
+      readyBadge.textContent = r.offlineReady ? 'Ready' : 'Incomplete';
+      readyBadge.className = `badge ${r.offlineReady ? 'badge-ok' : 'badge-warn'}`;
+    }
+    const checkList = document.getElementById('onb-check-list');
+    if (checkList) {
+      const checks = [
+        ['Terminal paired with Cloud credentials encrypted locally', r.paired],
+        [`Catalogue downloaded (${r.syncedCatalogueCount} item(s))`, r.syncedCatalogueCount > 0],
+        [`Staff & offline PINs cached (${r.syncedCashierCount} account(s))`, r.syncedCashierCount > 0],
+        [`Ed25519 entitlement & monotonic clock (${r.entitlementMode || 'UNVERIFIED'})`, r.entitlementValid],
+        ['Receipt printer local test receipt verified (optional)', r.hardwareTested],
+      ];
+      checkList.innerHTML = checks
+        .map(([label, ok]) => `<li>${ok ? '✅' : '⏳'} ${label}</li>`)
+        .join('');
+    }
+    const finishBtn = document.getElementById('onb-finish-btn');
+    if (finishBtn) {
+      finishBtn.disabled = !(r.paired && r.syncedCashierCount > 0 && r.offlineReady);
+    }
+  };
+
+  renderOnboardingWizard();
+
+  if (onboardingPage && (state.manualOnboardingOpen || (state.needsOnboarding && !state.activeCashier))) {
+    if (authDialog.open) authDialog.close();
+    posShell.hidden = true;
+    loginPage.hidden = true;
+    onboardingPage.hidden = false;
+    return;
+  }
+  if (onboardingPage) onboardingPage.hidden = true;
 
   const populateCashiers = (sel) => {
     sel.innerHTML = '';
@@ -2814,5 +2890,72 @@ authDialog.addEventListener('cancel', (e) => e.preventDefault());
 document.getElementById('lock-btn').addEventListener('click', lockTerminal);
 document.getElementById('sidebar-signout-btn').addEventListener('click', signOutToLoginPage);
 document.getElementById('auth-signout-btn').addEventListener('click', signOutToLoginPage);
+
+document.getElementById('onb-api-url')?.addEventListener('input', (e) => {
+  e.target.dataset.dirty = '1';
+});
+
+document.getElementById('onb-pair-btn')?.addEventListener('click', async () => {
+  const errEl = document.getElementById('onb-error');
+  if (errEl) errEl.textContent = '';
+  try {
+    const apiUrl = document.getElementById('onb-api-url')?.value.trim() || '';
+    const pairingCode = document.getElementById('onb-pairing-code')?.value.trim() || '';
+    const deviceName = document.getElementById('onb-device-name')?.value.trim() || '';
+    const res = await api('/api/onboarding/pair', {
+      method: 'POST',
+      body: JSON.stringify({ apiUrl, pairingCode, ...(deviceName ? { deviceName } : {}) }),
+    });
+    showToast(`Paired ${res.paired?.branchCode || ''}-${res.paired?.terminalCode || ''}`);
+    await refreshState();
+  } catch (err) {
+    if (errEl) errEl.textContent = err.message;
+  }
+});
+
+document.getElementById('onb-sync-btn')?.addEventListener('click', async () => {
+  const errEl = document.getElementById('onb-error');
+  if (errEl) errEl.textContent = '';
+  try {
+    const res = await api('/api/onboarding/sync', { method: 'POST', body: '{}' });
+    showToast(`Synced ${res.productsCount} product(s) & ${res.cashiersCount} cashier(s).`);
+    await refreshState();
+  } catch (err) {
+    if (errEl) errEl.textContent = err.message;
+  }
+});
+
+document.getElementById('onb-test-print-btn')?.addEventListener('click', async () => {
+  const errEl = document.getElementById('onb-error');
+  if (errEl) errEl.textContent = '';
+  try {
+    const printerName = document.getElementById('onb-printer-name')?.value.trim() || '';
+    await api('/api/onboarding/hardware-test', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'test-print', ...(printerName ? { printerName } : {}) }),
+    });
+    showToast('Local ESC/POS test receipt sent (no sale created).');
+    await refreshState();
+  } catch (err) {
+    if (errEl) errEl.textContent = err.message;
+  }
+});
+
+document.getElementById('onb-finish-btn')?.addEventListener('click', async () => {
+  const errEl = document.getElementById('onb-error');
+  if (errEl) errEl.textContent = '';
+  try {
+    await api('/api/onboarding/complete', { method: 'POST', body: '{}' });
+    state.manualOnboardingOpen = false;
+    await refreshState();
+  } catch (err) {
+    if (errEl) errEl.textContent = err.message;
+  }
+});
+
+document.getElementById('open-terminal-onboarding-btn')?.addEventListener('click', async () => {
+  state.manualOnboardingOpen = true;
+  await refreshState();
+});
 
 refreshState().catch((err) => showToast(`Failed to initialize POS: ${err.message}`));

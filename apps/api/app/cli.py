@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.db_registry  # noqa: F401
 from app.core.config import get_settings
-from app.core.db import get_session_factory, set_tenant_rls
+from app.core.db import bootstrap_tenant_record, get_session_factory, set_tenant_rls
 from app.core.security import (
     generate_opaque_token,
     hash_password,
@@ -31,6 +31,7 @@ from app.modules.catalogue.models import (
 )
 from app.modules.identity.models import User
 from app.modules.inventory.service import apply_stock_movement
+from app.modules.onboarding.service import provision_tenant_transactional
 from app.modules.subscriptions.models import Plan, Subscription
 from app.modules.tenancy.models import Tenant, TenantSettings
 
@@ -99,16 +100,18 @@ async def seed_pilot_data(session: AsyncSession) -> dict[str, str]:
         await session.execute(select(Tenant).where(Tenant.slug == "accra-pilot-mart"))
     ).scalar_one_or_none()
     if tenant is None:
-        tenant = Tenant(
+        tid = await bootstrap_tenant_record(
+            session,
             slug="accra-pilot-mart",
             name="Accra Pilot Mart Ltd",
             country_code="GH",
             currency_code="GHS",
             tin="C0001234567",
-            status="active",
+            business_type="general_retail",
+            contact_email="admin@esisama.local",
+            contact_phone="+233240000001",
         )
-        session.add(tenant)
-        await session.flush()
+        tenant = (await session.execute(select(Tenant).where(Tenant.id == tid))).scalar_one()
 
     await set_tenant_rls(session, tenant.id)
 
@@ -122,6 +125,10 @@ async def seed_pilot_data(session: AsyncSession) -> dict[str, str]:
             default_tax_config_id=tax_cfg.id,
             receipt_footer="Thank you for shopping at Accra Pilot Mart!",
             allow_momo_supervisor_override=True,
+            onboarding_status="completed",
+            onboarding_current_step="ready_to_sell",
+            onboarding_completed_at=now,
+            inventory_tracking_enabled=True,
         )
         session.add(t_settings)
 
@@ -196,6 +203,7 @@ async def seed_pilot_data(session: AsyncSession) -> dict[str, str]:
             code="T01",
             device_name="Osu Counter Desktop 01",
             status="active",
+            paired_at=now,
         )
         session.add(terminal)
         await session.flush()
@@ -223,6 +231,7 @@ async def seed_pilot_data(session: AsyncSession) -> dict[str, str]:
             full_name="Kwame Mensah (Owner)",
             password_hash=hash_password("EsisamaAdmin!2026"),
             is_active=True,
+            email_verified_at=now,
         )
         session.add(admin_user)
         await session.flush()
@@ -267,6 +276,7 @@ async def seed_pilot_data(session: AsyncSession) -> dict[str, str]:
             full_name="Ama Boateng (Cashier)",
             password_hash=hash_password("EsisamaCashier!2026"),
             is_active=True,
+            email_verified_at=now,
         )
         session.add(cashier_user)
         await session.flush()
@@ -440,15 +450,50 @@ async def _run_seed() -> None:
     print(json.dumps(result, indent=2))
 
 
+async def _run_provision_tenant(args: argparse.Namespace) -> None:
+    _ = get_settings()
+    factory = get_session_factory()
+    async with factory() as session:
+        result = await provision_tenant_transactional(
+            session,
+            business_name=args.business_name,
+            owner_email=args.owner_email,
+            owner_full_name=args.owner_name,
+            owner_phone=args.owner_phone,
+            business_type=args.business_type,
+            tin=args.tin,
+            requested_slug=args.slug,
+            acquisition_mode="assisted",
+            operator_id="cli-operator",
+        )
+        await session.commit()
+    print(json.dumps({k: v for k, v in result.items() if k != "raw_token"}, indent=2))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Esisama Backend CLI")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("seed", help="Seed initial Ghanaian pilot tenant, RBAC, and Act 1151 tax config")
+    prov = sub.add_parser(
+        "provision-tenant",
+        help="Assisted tenant provisioning emitting a single-use 72h owner activation link",
+    )
+    prov.add_argument("--business-name", required=True)
+    prov.add_argument("--owner-email", required=True)
+    prov.add_argument("--owner-name", required=True)
+    prov.add_argument("--owner-phone", default=None)
+    prov.add_argument("--business-type", default="general_retail")
+    prov.add_argument("--tin", default=None)
+    prov.add_argument("--slug", default=None)
+
     args = parser.parse_args(argv)
+    if sys.platform == "win32":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
     if args.command == "seed":
-        if sys.platform == "win32":
-            asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
         asyncio.run(_run_seed())
+        return 0
+    if args.command == "provision-tenant":
+        asyncio.run(_run_provision_tenant(args))
         return 0
     return 1
 

@@ -718,6 +718,7 @@ export function createDemoFetchAdapter(): FetchImpl {
           currency_code: 'GHS',
           tin: 'C0048192014',
           prices_include_tax: true,
+          onboarding_status: 'completed',
         },
         roles: ['owner'],
         role: 'owner',
@@ -1111,6 +1112,46 @@ export function createDemoFetchAdapter(): FetchImpl {
         });
       }
       return jsonResponse(q ?? quarantineItems[0]);
+    }
+
+    if (path === '/onboarding/state' && method === 'GET') {
+      return jsonResponse({
+        onboarding_status: 'completed',
+        onboarding_current_step: 'ready_to_sell',
+        onboarding_completed_steps: [
+          'business_profile',
+          'operations_tax',
+          'first_branch',
+          'register_terminal',
+          'team_setup',
+          'products_setup',
+          'opening_stock',
+          'ready_to_sell',
+        ],
+        onboarding_completed_at_utc: '2026-12-01T10:00:00.000Z',
+        inventory_tracking_enabled: true,
+        readiness: {
+          business_ready: true,
+          operations_ready: true,
+          branch_ready: true,
+          terminal_created: true,
+          terminal_ready: true,
+          team_ready: true,
+          products_ready: true,
+          stock_ready: true,
+          inventory_tracking_enabled: true,
+          ready_to_sell: true,
+          counts: {
+            branches: branches.length,
+            registers: registers.length,
+            terminals: terminals.length,
+            paired_terminals: terminals.length,
+            staff_with_pin: staff.filter((s) => s.has_pin).length,
+            products: catalogueVariants.length,
+            stock_movements: 12,
+          },
+        },
+      });
     }
 
     if (path === '/subscriptions/current' && method === 'GET') return jsonResponse(subCurrent);

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { Lock, Play, ShieldCheck } from 'lucide-vue-next';
 import { ApiClientError } from '@/api/errors';
 import { useAuthStore } from '@/stores/auth';
@@ -32,7 +32,12 @@ async function handleSubmit(): Promise<void> {
       password: password.value,
       tenant_id: tenantId.value.trim() || undefined,
     });
-    await router.push(redirectTarget());
+    const explicitRedir = typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/');
+    if (!explicitRedir && auth.onboardingStatus !== 'completed' && auth.hasPermission('settings:manage')) {
+      await router.push({ name: 'onboarding' });
+    } else {
+      await router.push(redirectTarget());
+    }
   } catch (err) {
     if (err instanceof ApiClientError) {
       errorMessage.value = err.message;
@@ -153,6 +158,14 @@ async function handleDemoPreview(): Promise<void> {
           <ShieldCheck class="h-3.5 w-3.5 text-esisama-emerald" />
           <span>Tokens are held in memory only and rotated automatically on expiry.</span>
         </p>
+        <div class="mt-3 flex items-center justify-between border-t border-esisama-border pt-3 text-xs">
+          <RouterLink to="/signup" class="font-semibold text-esisama-emerald underline">
+            New shop? Start 14-day trial
+          </RouterLink>
+          <RouterLink to="/platform" class="text-[11px] text-esisama-muted hover:text-esisama-text">
+            Platform Operator
+          </RouterLink>
+        </div>
       </div>
     </div>
   </div>

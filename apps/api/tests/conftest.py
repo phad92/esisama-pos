@@ -13,7 +13,13 @@ import pytest_asyncio
 from alembic import command
 from alembic.config import Config
 from app.core.config import get_settings
-from app.core.db import get_engine, get_session_factory, reset_db_engine, set_tenant_rls
+from app.core.db import (
+    bootstrap_tenant_record,
+    get_engine,
+    get_session_factory,
+    reset_db_engine,
+)
+from app.core.email import reset_email_outbox
 from app.core.middleware import rate_limiter
 from app.core.security import hash_password, hash_pin_offline_scrypt
 from app.core.time import utc_now
@@ -34,7 +40,7 @@ from app.modules.inventory.service import apply_stock_movement
 from app.modules.subscriptions.models import Plan, Subscription
 from app.modules.tenancy.models import Tenant, TenantSettings
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 if sys.platform == "win32":
@@ -43,6 +49,10 @@ if sys.platform == "win32":
 API_ROOT = Path(__file__).resolve().parents[1]
 
 TRUNCATE_TABLES = [
+    "catalogue_import_batches",
+    "terminal_pairing_codes",
+    "owner_activation_tokens",
+    "email_verification_tokens",
     "audit_events",
     "idempotency_records",
     "sync_quarantine",
@@ -122,6 +132,7 @@ def run_alembic_migrations() -> None:
 @pytest_asyncio.fixture(autouse=True)
 async def clean_database() -> AsyncIterator[None]:
     await rate_limiter.reset()
+    reset_email_outbox()
     engine = get_engine()
     async with engine.begin() as conn:
         await conn.execute(
@@ -129,6 +140,7 @@ async def clean_database() -> AsyncIterator[None]:
         )
     yield
     await rate_limiter.reset()
+    reset_email_outbox()
 
 
 @pytest_asyncio.fixture
@@ -207,11 +219,10 @@ async def create_tenant_fixture(
     session.add(plan)
     await session.flush()
 
-    tenant = Tenant(slug=slug, name=name, country_code="GH", currency_code="GHS", status="active")
-    session.add(tenant)
-    await session.flush()
-
-    await set_tenant_rls(session, tenant.id)
+    tenant_id = await bootstrap_tenant_record(
+        session, slug=slug, name=name, country_code="GH", currency_code="GHS"
+    )
+    tenant = (await session.execute(select(Tenant).where(Tenant.id == tenant_id))).scalar_one()
 
     session.add(
         TenantSettings(
@@ -247,6 +258,7 @@ async def create_tenant_fixture(
         code=term_code,
         device_name=f"{name} POS",
         status="active",
+        paired_at=now,
     )
     session.add(term)
     await session.flush()
@@ -267,6 +279,7 @@ async def create_tenant_fixture(
         full_name=f"Admin {slug}",
         password_hash=hash_password("AdminPass!2026"),
         is_active=True,
+        email_verified_at=now,
     )
     session.add(admin)
     await session.flush()
@@ -289,6 +302,7 @@ async def create_tenant_fixture(
         full_name=f"Cashier {slug}",
         password_hash=hash_password("CashierPass!2026"),
         is_active=True,
+        email_verified_at=now,
     )
     session.add(cashier)
     await session.flush()

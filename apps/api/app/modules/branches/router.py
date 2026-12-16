@@ -8,8 +8,10 @@ from app.core.time import to_utc_iso
 from app.modules.access.dependencies import AuthPrincipal, require_permissions
 from app.modules.branches.models import Branch, Register, Terminal, TerminalCredential
 from app.modules.branches.service import (
+    consume_terminal_pairing_code,
     create_branch,
     create_register,
+    issue_terminal_pairing_code,
     register_terminal,
     revoke_terminal,
     rotate_terminal_secret,
@@ -41,6 +43,11 @@ class RegisterTerminalRequest(BaseModel):
     register_id: uuid.UUID
     terminal_code: str = Field(min_length=2, max_length=8)
     device_name: str | None = None
+
+
+class PairTerminalRequest(BaseModel):
+    pairing_code: str = Field(min_length=8, max_length=32)
+    device_name: str | None = Field(default=None, max_length=120)
 
 
 @router.get("/branches", response_model=ApiSuccessEnvelope[list[dict[str, object]]])
@@ -199,6 +206,7 @@ async def list_terminals(
                 "min_supported_version": (
                     t.min_supported_version or settings.min_supported_client_version
                 ),
+                "paired_at_utc": to_utc_iso(t.paired_at) if t.paired_at else None,
                 "last_seen_at_utc": to_utc_iso(t.last_seen_at) if t.last_seen_at else None,
                 "key_prefix": key_prefix_map.get(t.id),
             }
@@ -326,3 +334,51 @@ async def revoke_terminal_endpoint(
         },
         request,
     )
+
+
+@router.post(
+    "/terminals/{terminal_id}/pairing-code",
+    status_code=201,
+    response_model=ApiSuccessEnvelope[dict[str, object]],
+)
+async def issue_pairing_code_endpoint(
+    request: Request,
+    terminal_id: uuid.UUID,
+    principal: AuthPrincipal = Depends(require_permissions("terminals:manage")),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiSuccessEnvelope[dict[str, object]]:
+    settings = get_settings()
+    await rate_limiter.check(
+        f"pair_issue:{principal.tenant_id}:{terminal_id}",
+        settings.rate_limit_auth_requests,
+        settings.rate_limit_auth_window_seconds,
+    )
+    res = await issue_terminal_pairing_code(
+        session,
+        tenant_id=principal.tenant_id,
+        actor_user_id=principal.user_id,
+        terminal_id=terminal_id,
+    )
+    return success_response(res, request)
+
+
+@router.post("/terminals/pair", response_model=ApiSuccessEnvelope[dict[str, object]])
+async def pair_terminal_endpoint(
+    request: Request,
+    body: PairTerminalRequest,
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiSuccessEnvelope[dict[str, object]]:
+    settings = get_settings()
+    client_ip = request.client.host if request.client else "unknown"
+    await rate_limiter.check(
+        f"pair_consume:{client_ip}",
+        settings.rate_limit_onboarding_requests,
+        settings.rate_limit_onboarding_window_seconds,
+    )
+    res = await consume_terminal_pairing_code(
+        session,
+        raw_code=body.pairing_code,
+        device_name=body.device_name,
+        client_ip=client_ip,
+    )
+    return success_response(res, request)

@@ -28,7 +28,9 @@ from app.modules.fiscalisation.router import router as fiscal_router
 from app.modules.health.router import router as health_router
 from app.modules.identity.router import router as identity_router
 from app.modules.inventory.router import router as inventory_router
+from app.modules.onboarding.router import router as onboarding_router
 from app.modules.payments.router import router as payments_router
+from app.modules.platform.router import router as platform_router
 from app.modules.reporting.router import router as reporting_router
 from app.modules.sales.router import router as sales_router
 from app.modules.subscriptions.router import router as subscriptions_router
@@ -88,6 +90,8 @@ def create_app() -> FastAPI:
     v1.include_router(sync_router)
     v1.include_router(reporting_router)
     v1.include_router(audit_router)
+    v1.include_router(onboarding_router)
+    v1.include_router(platform_router)
 
     app.include_router(v1)
     return app

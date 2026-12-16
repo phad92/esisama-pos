@@ -17,7 +17,14 @@ export class ClockTamperError extends Error {
 
 /**
  * Guards against extending offline TTL by setting the Windows system clock backwards.
- * Persists `last_seen_time` encrypted with DPAPI in `local_settings`.
+ * Persists `last_seen_time` encrypted with DPAPI / safeStorage in `local_settings`.
+ *
+ * Threat-model boundary:
+ * - Detects backward clock manipulation within a running session and across restarts whenever
+ *   system time regresses below the DPAPI-sealed watermark (`last_seen_time`).
+ * - Cannot independently prove trusted elapsed wall-clock time across a machine power-off without
+ *   an online NTP/server timestamp; offline grace expiration relies on the server-signed Ed25519
+ *   entitlement `grace_expires_at_utc` plus resync checks (`syncFromServerTime`).
  */
 export class MonotonicClockGuard {
   constructor(

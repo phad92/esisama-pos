@@ -170,6 +170,7 @@ jobs:
       MOMO_PROVIDER: simulator
       MOMO_WEBHOOK_SECRET: ci-momo-webhook-secret
       GRA_EVAT_MODE: mock
+      PLATFORM_ADMIN_API_KEY: ci-platform-admin-key-at-least-32-chars
       TAX_VECTORS_PATH: ${{ github.workspace }}/packages/test-vectors/tax-pricing-vectors.json
     steps:
       - name: Checkout repository
@@ -277,6 +278,7 @@ jobs:
       MOMO_PROVIDER: simulator
       MOMO_WEBHOOK_SECRET: ci-momo-webhook-secret
       GRA_EVAT_MODE: mock
+      PLATFORM_ADMIN_API_KEY: ci-platform-admin-key-at-least-32-chars
       API_BASE_URL: http://127.0.0.1:8000
       WEB_BASE_URL: http://127.0.0.1:5173
       DESKTOP_UI_URL: http://127.0.0.1:4173

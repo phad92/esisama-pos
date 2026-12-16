@@ -30,6 +30,76 @@ export interface CompatibilityResponse {
   channel: string;
 }
 
+export interface TerminalPairResponse {
+  tenant_id: string;
+  tenant_name: string;
+  branch_id: string;
+  branch_code: string;
+  register_id: string;
+  terminal_id: string;
+  terminal_code: string;
+  terminal_secret: string;
+  key_prefix: string;
+  entitlement_public_key_pem: string;
+  paired_at_utc: string;
+}
+
+/**
+ * Exchanges a single-use `ESI-XXXX-XXXX` pairing code with Esisama Cloud
+ * (`POST /api/v1/terminals/pair`) for freshly rotated terminal credentials.
+ */
+export async function pairTerminalWithCode(
+  baseUrl: string,
+  pairingCode: string,
+  deviceName?: string,
+  timeoutMs = 10_000,
+): Promise<TerminalPairResponse> {
+  const normalizedBase = baseUrl.replace(/\/+$/, '');
+  const url = `${normalizedBase}/api/v1/terminals/pair`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Request-ID': generateUuidv7(),
+      },
+      body: JSON.stringify({
+        pairing_code: pairingCode.trim().toUpperCase(),
+        ...(deviceName?.trim() ? { device_name: deviceName.trim() } : {}),
+      }),
+      signal: controller.signal,
+    });
+    const text = await res.text();
+    let parsed: unknown = null;
+    try {
+      parsed = text ? JSON.parse(text) : null;
+    } catch {
+      parsed = null;
+    }
+    if (!res.ok) {
+      const errEnv = parsed as Partial<ApiErrorEnvelope> | null;
+      const code = errEnv?.error?.code ?? `HTTP_${res.status}`;
+      const msg = errEnv?.error?.message ?? (text.slice(0, 200) || `HTTP ${res.status}`);
+      throw new SyncHttpError(res.status, '/api/v1/terminals/pair', code, msg);
+    }
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      'ok' in parsed &&
+      (parsed as ApiSuccessEnvelope<TerminalPairResponse>).ok === true &&
+      'data' in parsed
+    ) {
+      return (parsed as ApiSuccessEnvelope<TerminalPairResponse>).data;
+    }
+    return parsed as TerminalPairResponse;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface SyncBootstrapData {
   tenant?: {
     id?: string;

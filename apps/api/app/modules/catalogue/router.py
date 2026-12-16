@@ -16,7 +16,14 @@ from app.modules.access.dependencies import (
     require_permissions,
 )
 from app.modules.audit.service import record_audit_event
+from app.modules.catalogue.import_service import (
+    build_csv_template,
+    commit_catalogue_import,
+    preview_catalogue_csv,
+    render_error_report_csv,
+)
 from app.modules.catalogue.models import (
+    CatalogueImportBatch,
     Category,
     PriceList,
     Product,
@@ -34,7 +41,8 @@ from app.modules.catalogue.service import (
     list_effective_tax_configs,
     update_product,
 )
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -538,4 +546,96 @@ async def create_product_price(
             "version": pp.version,
         },
         request,
+    )
+
+
+class CsvImportPreviewRequest(BaseModel):
+    csv_text: str = Field(min_length=1)
+    filename: str = Field(default="products.csv", max_length=255)
+    branch_id: uuid.UUID | None = None
+
+
+class CsvImportCommitRequest(BaseModel):
+    batch_id: uuid.UUID
+    payload_sha256: str = Field(min_length=64, max_length=64)
+    branch_id: uuid.UUID | None = None
+
+
+@router.get("/catalogue/import/template")
+async def download_catalogue_csv_template(
+    _principal: AuthPrincipal = Depends(require_permissions("catalogue:manage")),
+) -> PlainTextResponse:
+    return PlainTextResponse(
+        content=build_csv_template(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="esisama-products-template.csv"'},
+    )
+
+
+@router.post("/catalogue/import/preview", response_model=ApiSuccessEnvelope[dict[str, object]])
+async def preview_catalogue_import_endpoint(
+    request: Request,
+    body: CsvImportPreviewRequest,
+    principal: AuthPrincipal = Depends(require_permissions("catalogue:manage")),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiSuccessEnvelope[dict[str, object]]:
+    res = await preview_catalogue_csv(
+        session,
+        tenant_id=principal.tenant_id,
+        actor_user_id=principal.user_id,
+        csv_text=body.csv_text,
+        filename=body.filename,
+        branch_id=body.branch_id,
+    )
+    return success_response(res, request)
+
+
+@router.post("/catalogue/import/commit", response_model=ApiSuccessEnvelope[dict[str, object]])
+async def commit_catalogue_import_endpoint(
+    request: Request,
+    body: CsvImportCommitRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    principal: AuthPrincipal = Depends(require_permissions("catalogue:manage")),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiSuccessEnvelope[dict[str, object]]:
+    if not idempotency_key or not idempotency_key.strip():
+        raise AppError(
+            "MISSING_IDEMPOTENCY_KEY",
+            "Idempotency-Key header is required when committing a CSV import batch.",
+            status_code=400,
+        )
+    res = await commit_catalogue_import(
+        session,
+        tenant_id=principal.tenant_id,
+        actor_user_id=principal.user_id,
+        batch_id=body.batch_id,
+        payload_sha256=body.payload_sha256,
+        idempotency_key=idempotency_key.strip(),
+        branch_id=body.branch_id,
+    )
+    return success_response(res, request)
+
+
+@router.get("/catalogue/import/batches/{batch_id}/errors.csv")
+async def download_import_error_csv(
+    batch_id: uuid.UUID,
+    principal: AuthPrincipal = Depends(require_permissions("catalogue:manage")),
+    session: AsyncSession = Depends(get_db_session),
+) -> PlainTextResponse:
+    batch = (
+        await session.execute(
+            select(CatalogueImportBatch).where(
+                CatalogueImportBatch.id == batch_id,
+                CatalogueImportBatch.tenant_id == principal.tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not batch:
+        raise NotFoundError("IMPORT_BATCH_NOT_FOUND", "Catalogue import preview batch not found.")
+    return PlainTextResponse(
+        content=render_error_report_csv(list(batch.error_rows_json or [])),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="esisama-import-errors-{batch_id}.csv"'
+        },
     )

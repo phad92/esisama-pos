@@ -35,6 +35,42 @@ export interface PeriodicBackupSettings {
   lastBackupAt: string | null;
 }
 
+export interface DesktopOnboardingReadiness {
+  needsOnboarding: boolean;
+  paired: boolean;
+  apiUrl: string | null;
+  terminalIdentity: ReturnType<SqlitePosRepository['getTerminalIdentity']>;
+  syncedCatalogueCount: number;
+  syncedCashierCount: number;
+  entitlementValid: boolean;
+  entitlementMode: string | null;
+  hardwareTested: boolean;
+  offlineReady: boolean;
+  completed: boolean;
+}
+
+function validateEsisamaApiUrl(rawUrl: string): string {
+  const apiUrl = rawUrl.trim().replace(/\/+$/, '');
+  if (!apiUrl) {
+    throw new RangeError('Esisama Cloud API URL is required.');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(apiUrl);
+  } catch {
+    throw new RangeError('Invalid Esisama API URL format.');
+  }
+  const isLocal =
+    parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '::1';
+  const isProd = (process.env.ESISAMA_ENV || process.env.WOOPOS_ENV) === 'production';
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocal && !isProd)) {
+    throw new RangeError(
+      'Remote Esisama API URL must use https:// (plain http:// is only allowed on localhost in development).',
+    );
+  }
+  return apiUrl;
+}
+
 export interface UiServerOptions {
   db: DatabaseSync;
   repo: SqlitePosRepository;
@@ -42,7 +78,9 @@ export interface UiServerOptions {
   authService?: OfflineAuthService;
   entitlements?: EntitlementService;
   terminalSecret?: string;
+  getTerminalSecret?: () => string;
   terminalId?: string;
+  getTerminalId?: () => string;
   sessionIdleTimeoutMs?: number;
   now?: () => number;
   uiDir: string;
@@ -71,6 +109,24 @@ export interface UiServerOptions {
   onSyncNow?: () => Promise<{ synced: number; quarantined?: number; failed?: number }>;
   onInitiateMomo?: (req: MomoInitiateRequest) => Promise<MomoPaymentStatusResponse>;
   onCheckMomoStatus?: (paymentId: string) => Promise<MomoPaymentStatusResponse>;
+  getOnboardingReadiness?: () => DesktopOnboardingReadiness;
+  onPairTerminal?: (input: {
+    apiUrl: string;
+    pairingCode: string;
+    deviceName?: string;
+  }) => Promise<{
+    tenantName: string;
+    branchCode: string;
+    terminalCode: string;
+    terminalId: string;
+    pairedAtUtc: string;
+  }>;
+  onOnboardingSync?: () => Promise<{
+    productsCount: number;
+    cashiersCount: number;
+    entitlementMode: string | null;
+  }>;
+  onCompleteOnboarding?: () => DesktopOnboardingReadiness;
   logger?: PosLogger;
 }
 
@@ -194,9 +250,14 @@ export function createPosUiServer(opts: UiServerOptions): PosUiServer {
   let activeShiftId: string | null = null;
   let integrityIncidentLogged = false;
   const identity = opts.repo.getTerminalIdentity();
-  const terminalId = (opts.terminalId ?? identity.terminalId).trim();
-  if (!/^[a-z0-9][a-z0-9_-]{1,63}$/i.test(terminalId)) {
-    throw new Error(`Invalid terminalId "${terminalId}"`);
+  const resolveTerminalId = (): string =>
+    (opts.getTerminalId ? opts.getTerminalId() : opts.terminalId ?? identity.terminalId).trim();
+  const resolveTerminalSecret = (): string =>
+    (opts.getTerminalSecret ? opts.getTerminalSecret() : opts.terminalSecret) ||
+    'local-dev-terminal-secret';
+  const initialTerminalId = resolveTerminalId();
+  if (!/^[a-z0-9][a-z0-9_-]{1,63}$/i.test(initialTerminalId)) {
+    throw new Error(`Invalid terminalId "${initialTerminalId}"`);
   }
   const logger = opts.logger ?? createPosLogger();
   const sessionIdleTimeoutMs = opts.sessionIdleTimeoutMs ?? DEFAULT_SESSION_IDLE_MS;
@@ -210,7 +271,9 @@ export function createPosUiServer(opts: UiServerOptions): PosUiServer {
     for (const [sid, session] of sessions.entries()) {
       if (session.cashier && set.has(session.cashier.id)) {
         sessions.delete(sid);
-        opts.repo.appendAuditLog(session.cashier.id, 'SESSION_REVOKED_ON_SYNC', { terminalId });
+        opts.repo.appendAuditLog(session.cashier.id, 'SESSION_REVOKED_ON_SYNC', {
+          terminalId: resolveTerminalId(),
+        });
       }
     }
   };
@@ -249,7 +312,7 @@ export function createPosUiServer(opts: UiServerOptions): PosUiServer {
          WHERE terminal_id = ? AND closed_at IS NULL
          ORDER BY opened_at DESC`,
       )
-      .all(terminalId) as Array<{
+      .all(resolveTerminalId()) as Array<{
       id: string;
       terminal_id: string;
       cashier_id: string;
@@ -264,7 +327,7 @@ export function createPosUiServer(opts: UiServerOptions): PosUiServer {
       if (!integrityIncidentLogged) {
         integrityIncidentLogged = true;
         opts.repo.appendAuditLog('system', 'SHIFT_INTEGRITY_INCIDENT', {
-          terminalId,
+          terminalId: resolveTerminalId(),
           shiftIds: openShifts.map((s) => s.id),
         });
       }
@@ -305,7 +368,9 @@ export function createPosUiServer(opts: UiServerOptions): PosUiServer {
     if (ts - session.lastActivityAt > sessionIdleTimeoutMs) {
       sessions.delete(sid);
       if (session.cashier) {
-        opts.repo.appendAuditLog(session.cashier.id, 'SESSION_EXPIRED', { terminalId });
+        opts.repo.appendAuditLog(session.cashier.id, 'SESSION_EXPIRED', {
+          terminalId: resolveTerminalId(),
+        });
       }
       return null;
     }
@@ -421,14 +486,19 @@ export function createPosUiServer(opts: UiServerOptions): PosUiServer {
         }));
 
         const entitlementState = opts.entitlements ? opts.entitlements.evaluateState(now()) : null;
+        const onboardingReadiness = opts.getOnboardingReadiness ? opts.getOnboardingReadiness() : null;
+        const needsOnboarding = onboardingReadiness ? onboardingReadiness.needsOnboarding : false;
 
         if (!session.cashier) {
           sendJson(
             res,
             200,
             {
+              terminalId: resolveTerminalId(),
               terminalIdentity: opts.repo.getTerminalIdentity(),
               entitlementState,
+              needsOnboarding,
+              onboardingReadiness,
               products: [],
               pendingOutbox: 0,
               quarantinedCount: 0,
@@ -493,9 +563,11 @@ export function createPosUiServer(opts: UiServerOptions): PosUiServer {
           res,
           200,
           {
-            terminalId,
+            terminalId: resolveTerminalId(),
             terminalIdentity: opts.repo.getTerminalIdentity(),
             entitlementState,
+            needsOnboarding,
+            onboardingReadiness,
             outboxDiagnostics,
             negativeStockCount: negativeStockAlerts.length,
             updateGate: canApplyDesktopUpdate(opts.db),
@@ -555,7 +627,9 @@ export function createPosUiServer(opts: UiServerOptions): PosUiServer {
           sessions.delete(preSession.id);
         }
         const rotated = createSession(result.cashier);
-        opts.repo.appendAuditLog(result.cashier.id, 'CASHIER_LOGIN', { terminalId });
+        opts.repo.appendAuditLog(result.cashier.id, 'CASHIER_LOGIN', {
+          terminalId: resolveTerminalId(),
+        });
         sendJson(
           res,
           200,
@@ -569,7 +643,9 @@ export function createPosUiServer(opts: UiServerOptions): PosUiServer {
         const session = getValidSession(req);
         if (session) {
           if (session.cashier) {
-            opts.repo.appendAuditLog(session.cashier.id, 'CASHIER_LOCK', { terminalId });
+            opts.repo.appendAuditLog(session.cashier.id, 'CASHIER_LOCK', {
+              terminalId: resolveTerminalId(),
+            });
           }
           sessions.delete(session.id);
         }
@@ -629,7 +705,7 @@ export function createPosUiServer(opts: UiServerOptions): PosUiServer {
         }
         const id = generateUuidv7();
         const salt = crypto.randomBytes(16).toString('hex');
-        const secret = opts.terminalSecret || 'local-dev-terminal-secret';
+        const secret = resolveTerminalSecret();
         const nowIso = new Date().toISOString();
         const expiresIso = new Date(Date.now() + 168 * 3600 * 1000).toISOString();
         opts.repo.upsertCashiers(
@@ -684,7 +760,7 @@ export function createPosUiServer(opts: UiServerOptions): PosUiServer {
         }
         if (pin !== '') {
           const salt = crypto.randomBytes(16).toString('hex');
-          const secret = opts.terminalSecret || 'local-dev-terminal-secret';
+          const secret = resolveTerminalSecret();
           const verifier = deriveOfflinePinVerifier(pin, salt, secret);
           opts.db
             .prepare(
@@ -1204,7 +1280,7 @@ export function createPosUiServer(opts: UiServerOptions): PosUiServer {
 
         const pricesIncludeTax = opts.repo.getSetting('prices_include_tax') !== 'false';
         const result = await opts.controller.completeSale({
-          terminalId,
+          terminalId: resolveTerminalId(),
           cashierId: auth.cashier.id,
           shiftId: activeShiftId,
           pricesIncludeTax,
@@ -1323,7 +1399,11 @@ export function createPosUiServer(opts: UiServerOptions): PosUiServer {
           return;
         }
         const body = await readJson(req);
-        activeShiftId = opts.controller.openShift(terminalId, auth.cashier.id, Number(body.openingFloatMinor ?? 0));
+        activeShiftId = opts.controller.openShift(
+          resolveTerminalId(),
+          auth.cashier.id,
+          Number(body.openingFloatMinor ?? 0),
+        );
         sendJson(res, 201, { shiftId: activeShiftId });
         return;
       }
@@ -1343,7 +1423,10 @@ export function createPosUiServer(opts: UiServerOptions): PosUiServer {
         const shift = shiftState.openShift;
         if (shift.cashier_id === auth.cashier.id) {
           activeShiftId = shift.id;
-          opts.repo.appendAuditLog(auth.cashier.id, 'SHIFT_RESUMED', { shiftId: shift.id, terminalId });
+          opts.repo.appendAuditLog(auth.cashier.id, 'SHIFT_RESUMED', {
+            shiftId: shift.id,
+            terminalId: resolveTerminalId(),
+          });
           sendJson(res, 200, { shiftId: shift.id, cashierId: auth.cashier.id, resumed: true });
           return;
         }
@@ -1372,7 +1455,7 @@ export function createPosUiServer(opts: UiServerOptions): PosUiServer {
         activeShiftId = shift.id;
         opts.repo.appendAuditLog(supervisorId, 'SHIFT_RECOVERY_OVERRIDE', {
           shiftId: shift.id,
-          terminalId,
+          terminalId: resolveTerminalId(),
           previousCashierId: shift.cashier_id,
           newCashierId: auth.cashier.id,
         });
@@ -1822,6 +1905,114 @@ export function createPosUiServer(opts: UiServerOptions): PosUiServer {
         if (!requireCashier(req, res)) return;
         const result = opts.onSyncNow ? await opts.onSyncNow() : { synced: 0 };
         sendJson(res, 200, result);
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/onboarding/readiness') {
+        const readiness = opts.getOnboardingReadiness
+          ? opts.getOnboardingReadiness()
+          : {
+              needsOnboarding: false,
+              paired: Boolean(opts.terminalSecret),
+              apiUrl: opts.getConnectorSettings?.().apiUrl ?? null,
+              terminalIdentity: opts.repo.getTerminalIdentity(),
+              syncedCatalogueCount: opts.repo.countProducts(''),
+              syncedCashierCount: opts.repo.listCashiers().length,
+              entitlementValid: true,
+              entitlementMode: opts.entitlements ? opts.entitlements.evaluateState(now()).mode : 'ACTIVE',
+              hardwareTested: Boolean(opts.repo.getSetting('onboarding_hardware_tested_at')),
+              offlineReady: opts.repo.listCashiers().length > 0,
+              completed: opts.repo.getSetting('esisama_onboarding_completed') === 'true',
+            };
+        sendJson(res, 200, readiness);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/onboarding/pair') {
+        const curReadiness = opts.getOnboardingReadiness?.();
+        const existingCashiers = opts.repo.listCashiers().length;
+        if (curReadiness?.completed && existingCashiers > 0) {
+          if (!requireSupervisor(req, res, 'POST /api/onboarding/pair')) return;
+        }
+        if (!opts.onPairTerminal) {
+          sendJson(res, 503, { error: 'Terminal pairing handler is not configured.' });
+          return;
+        }
+        const body = await readJson(req);
+        const apiUrl = validateEsisamaApiUrl(typeof body.apiUrl === 'string' ? body.apiUrl : '');
+        const pairingCode = typeof body.pairingCode === 'string' ? body.pairingCode.trim() : '';
+        const deviceName = typeof body.deviceName === 'string' ? body.deviceName.trim() : undefined;
+        if (!pairingCode) {
+          throw new RangeError('Pairing code is required.');
+        }
+        const pairedMeta = await opts.onPairTerminal({ apiUrl, pairingCode, deviceName });
+        const readiness = opts.getOnboardingReadiness ? opts.getOnboardingReadiness() : null;
+        sendJson(res, 200, { paired: pairedMeta, readiness });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/onboarding/sync') {
+        const curReadiness = opts.getOnboardingReadiness?.();
+        if (curReadiness?.completed && opts.repo.listCashiers().length > 0) {
+          if (!requireCashier(req, res)) return;
+        }
+        if (!opts.onOnboardingSync) {
+          sendJson(res, 503, { error: 'Onboarding sync handler is not configured.' });
+          return;
+        }
+        const result = await opts.onOnboardingSync();
+        const readiness = opts.getOnboardingReadiness ? opts.getOnboardingReadiness() : null;
+        sendJson(res, 200, { ...result, readiness });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/onboarding/hardware-test') {
+        const curReadiness = opts.getOnboardingReadiness?.();
+        if (curReadiness?.completed && opts.repo.listCashiers().length > 0) {
+          if (!requireSupervisor(req, res, 'POST /api/onboarding/hardware-test')) return;
+        }
+        const body = await readJson(req);
+        if (typeof body.printerName === 'string' && body.printerName.trim()) {
+          opts.updatePrinterSettings({
+            printerName: body.printerName.trim(),
+            ...(body.paperWidth === '58mm' || body.paperWidth === '80mm'
+              ? { paperWidth: body.paperWidth }
+              : {}),
+          });
+        }
+        const action: HardwareTestAction =
+          body.action === 'open-drawer' ? 'open-drawer' : 'test-print';
+        await opts.controller.runHardwareTest(action, 'onboarding-setup');
+        const testedAt = new Date().toISOString();
+        opts.repo.setSetting('onboarding_hardware_tested_at', testedAt);
+        opts.repo.appendAuditLog('system', 'ONBOARDING_HARDWARE_TEST', { action, testedAt });
+        const readiness = opts.getOnboardingReadiness ? opts.getOnboardingReadiness() : null;
+        sendJson(res, 200, { ok: true, testedAt, readiness });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/onboarding/complete') {
+        const current = opts.getOnboardingReadiness ? opts.getOnboardingReadiness() : null;
+        if (current && (!current.paired || current.syncedCashierCount === 0 || !current.offlineReady)) {
+          throw new HttpClientError(
+            409,
+            'Terminal must be paired and have synced staff + valid offline entitlement before continuing.',
+          );
+        }
+        if (!opts.onCompleteOnboarding) {
+          opts.repo.setSetting('esisama_onboarding_completed', 'true');
+          sendJson(res, 200, { completed: true });
+          return;
+        }
+        try {
+          const readiness = opts.onCompleteOnboarding();
+          sendJson(res, 200, { completed: true, readiness });
+        } catch (err) {
+          if (err instanceof RangeError) {
+            throw new HttpClientError(409, err.message);
+          }
+          throw err;
+        }
         return;
       }
 

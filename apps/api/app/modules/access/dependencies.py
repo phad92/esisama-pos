@@ -1,10 +1,8 @@
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import timedelta
 
 import jwt
-from app.core.config import get_settings
 from app.core.db import get_db_session, set_tenant_rls
 from app.core.errors import AuthError, ForbiddenError
 from app.core.logging import branch_id_ctx, tenant_id_ctx, terminal_id_ctx
@@ -305,9 +303,12 @@ async def assert_subscription_allows_write(
     tenant_id: uuid.UUID,
 ) -> None:
     """
-    Enforce non-destructive subscription expiry (ADR-007):
-    Reject new mutating operations when subscription is expired/suspended or past grace,
-    while read-only reporting/exports and sync outbox drains remain permitted.
+    Enforce strict online trial & subscription write entitlements (ADR-007 / P0-D):
+    - `trialing`: allowed ONLY while now <= current_period_end (never extended by offline grace).
+    - `active`: allowed while now <= current_period_end, or explicit grace_until if set.
+    - `past_due` / `grace_period`: allowed while now <= grace_until (or current_period_end).
+    - `suspended` / `cancelled` / `expired`: rejected immediately.
+    Read-only reporting/exports and sync outbox drains remain permitted when expired.
     """
     sub = (
         await session.execute(
@@ -320,25 +321,44 @@ async def assert_subscription_allows_write(
     if not sub:
         return  # No subscription row yet during initial bootstrap
 
-    settings = get_settings()
     now = utc_now()
-    allowed_statuses = {"trialing", "active", "past_due", "grace_period"}
-    if sub.status not in allowed_statuses:
-        raise ForbiddenError(
-            "ENTITLEMENT_EXPIRED",
-            "Subscription is expired or suspended. Account is in read-only export mode.",
-            details={"subscription_status": sub.status},
-        )
+    period_end = ensure_utc(sub.current_period_end)
 
-    effective_grace = (
-        ensure_utc(sub.grace_until)
-        if sub.grace_until is not None
-        else ensure_utc(sub.current_period_end)
-        + timedelta(hours=settings.entitlement_offline_grace_hours)
-    )
-    if now > effective_grace:
-        raise ForbiddenError(
-            "ENTITLEMENT_EXPIRED",
-            "Subscription grace period expired. Account is in read-only export mode.",
-            details={"subscription_status": "expired"},
+    if sub.status == "trialing":
+        if now > period_end:
+            raise ForbiddenError(
+                "TRIAL_EXPIRED",
+                "Your 14-day free trial has ended. Activate a subscription to resume selling.",
+                details={"subscription_status": "expired"},
+            )
+        return
+
+    if sub.status == "active":
+        deadline = (
+            max(period_end, ensure_utc(sub.grace_until))
+            if sub.grace_until is not None
+            else period_end
         )
+        if now > deadline:
+            raise ForbiddenError(
+                "ENTITLEMENT_EXPIRED",
+                "Subscription grace period expired. Account is in read-only export mode.",
+                details={"subscription_status": "expired"},
+            )
+        return
+
+    if sub.status in ("past_due", "grace_period"):
+        deadline = ensure_utc(sub.grace_until) if sub.grace_until is not None else period_end
+        if now > deadline:
+            raise ForbiddenError(
+                "ENTITLEMENT_EXPIRED",
+                "Subscription grace period expired. Account is in read-only export mode.",
+                details={"subscription_status": "expired"},
+            )
+        return
+
+    raise ForbiddenError(
+        "ENTITLEMENT_EXPIRED",
+        "Subscription is expired or suspended. Account is in read-only export mode.",
+        details={"subscription_status": sub.status},
+    )

@@ -69,8 +69,14 @@ class Settings(BaseSettings):
 
     rate_limit_auth_requests: int = Field(default=20, ge=1)
     rate_limit_auth_window_seconds: int = Field(default=60, ge=1)
+    rate_limit_onboarding_requests: int = Field(default=10, ge=1)
+    rate_limit_onboarding_window_seconds: int = Field(default=60, ge=1)
     rate_limit_webhook_requests: int = Field(default=120, ge=1)
     rate_limit_webhook_window_seconds: int = Field(default=60, ge=1)
+
+    platform_admin_api_key: str = ""
+    onboarding_trial_days: int = Field(default=14, ge=1, le=90)
+    app_web_base_url: str = "http://127.0.0.1:5173"
 
     @model_validator(mode="after")
     def validate_deployment_security(self) -> "Settings":
@@ -141,6 +147,13 @@ class Settings(BaseSettings):
                     raise ValueError(
                         "GRA_EVAT_API_KEY is required when GRA_EVAT_MODE is sandbox/production"
                     )
+
+            platform_key = self.platform_admin_api_key.strip()
+            if platform_key and len(platform_key) < 32:
+                raise ValueError(
+                    "PLATFORM_ADMIN_API_KEY must be >= 32 chars when configured "
+                    "in staging/production"
+                )
         return self
 
 

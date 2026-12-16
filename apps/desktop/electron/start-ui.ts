@@ -17,7 +17,7 @@ import { MonotonicClockGuard } from './security/monotonic-clock.js';
 import { deriveOfflinePinVerifier, OfflineAuthService } from './security/offline-auth.js';
 import { applyPendingRestoreIfPresent, runPeriodicEncryptedBackup } from './security/sqlite-backup.js';
 import { CatalogueSyncService } from './sync/catalogue-sync.js';
-import { EsisamaSyncClient } from './sync/connector-client.js';
+import { EsisamaSyncClient, pairTerminalWithCode } from './sync/connector-client.js';
 import {
   ConfigurableGraEvatClient,
   HttpGraEvatClient,
@@ -27,7 +27,11 @@ import {
   type GraEvatMode,
 } from './sync/gra-evat.js';
 import { OutboxWorker } from './sync/outbox-worker.js';
-import { createPosUiServer, type PosUiServer } from './ui-server.js';
+import {
+  createPosUiServer,
+  type DesktopOnboardingReadiness,
+  type PosUiServer,
+} from './ui-server.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 loadEnvFiles([
@@ -187,6 +191,9 @@ const entitlements = new EntitlementService(db, repo, clockGuard, protector, {
   onCashiersRevoked: (ids) => serverRef?.invalidateCashierSessions(ids),
 });
 
+let activeTerminalId: string =
+  repo.getSetting('esisama_terminal_id')?.trim() ||
+  (repo.hasRegisteredIdentity() ? identity.terminalId : cfg.terminalId);
 let activeApiUrl: string | null = repo.getSetting('esisama_api_url')?.trim() || cfg.apiUrl;
 let activeTerminalSecret: string = cfg.terminalSecret;
 const savedEncSecret = repo.getSetting('esisama_terminal_secret_enc');
@@ -197,8 +204,12 @@ if (savedEncSecret) {
     // Fall back to runtime env secret
   }
 }
+const savedEntitlementPubPem = repo.getSetting('esisama_entitlement_public_key_pem')?.trim();
+if (savedEntitlementPubPem) {
+  entitlements.registerPublicKey('esisama-entitlement-ed25519-v1', savedEntitlementPubPem);
+}
 
-const authService = new OfflineAuthService(db, clockGuard, cfg.terminalSecret);
+const authService = new OfflineAuthService(db, clockGuard, () => activeTerminalSecret);
 
 let syncClient: EsisamaSyncClient | null = null;
 let catalogueSync: CatalogueSyncService | null = null;
@@ -219,11 +230,16 @@ if (activeGraUrl && activeGraKey) {
   configurableGraClient.setClient(new HttpGraEvatClient(activeGraUrl, activeGraKey, activeGraMode));
 }
 
-function rebuildConnector(apiUrl: string | null, terminalSecret: string): void {
+function rebuildConnector(
+  apiUrl: string | null,
+  terminalSecret: string,
+  terminalId: string = activeTerminalId,
+): void {
   activeApiUrl = apiUrl;
   activeTerminalSecret = terminalSecret;
+  activeTerminalId = terminalId;
   syncClient = apiUrl
-    ? new EsisamaSyncClient({ baseUrl: apiUrl, terminalId: cfg.terminalId, terminalSecret })
+    ? new EsisamaSyncClient({ baseUrl: apiUrl, terminalId, terminalSecret })
     : null;
   catalogueSync = syncClient
     ? new CatalogueSyncService(syncClient, repo, clockGuard, db, entitlements, (ids) =>
@@ -235,7 +251,47 @@ function rebuildConnector(apiUrl: string | null, terminalSecret: string): void {
     : null;
 }
 
-rebuildConnector(activeApiUrl, activeTerminalSecret);
+rebuildConnector(activeApiUrl, activeTerminalSecret, activeTerminalId);
+
+function computeOnboardingReadiness(): DesktopOnboardingReadiness {
+  const paired =
+    Boolean(repo.getSetting('esisama_terminal_paired_at')) ||
+    Boolean(repo.getSetting('esisama_terminal_secret_enc')) ||
+    Boolean(
+      cfg.apiUrl &&
+        cfg.terminalSecret &&
+        cfg.terminalSecret !== 'local-dev-terminal-secret',
+    );
+  const completed = repo.getSetting('esisama_onboarding_completed') === 'true';
+  const forceOnboarding = process.env.ESISAMA_FORCE_ONBOARDING === '1';
+  const needsOnboarding =
+    !completed &&
+    (forceOnboarding || (!paired && !cfg.allowDemoSeeding));
+  const syncedCatalogueCount = repo.countProducts('');
+  const syncedCashierCount = repo.listCashiers().length;
+  const entState = entitlements.evaluateState(Date.now());
+  const entitlementValid = entState.canSell && entState.mode !== 'CLOCK_TAMPER_LOCKED';
+  const hardwareTested = Boolean(repo.getSetting('onboarding_hardware_tested_at'));
+  const offlineReady =
+    paired &&
+    syncedCashierCount > 0 &&
+    entitlementValid &&
+    Boolean(repo.getSetting('esisama_terminal_secret_enc') || activeTerminalSecret);
+
+  return {
+    needsOnboarding,
+    paired,
+    apiUrl: activeApiUrl,
+    terminalIdentity: repo.getTerminalIdentity(),
+    syncedCatalogueCount,
+    syncedCashierCount,
+    entitlementValid,
+    entitlementMode: entState.mode,
+    hardwareTested,
+    offlineReady,
+    completed,
+  };
+}
 
 const DEFAULT_PERIODIC_BACKUP_DIR = path.join(os.homedir(), 'Desktop', 'Esisama POS Backups');
 
@@ -333,7 +389,9 @@ const server = createPosUiServer({
   authService,
   entitlements,
   terminalSecret: cfg.terminalSecret,
-  terminalId: cfg.terminalId,
+  getTerminalSecret: () => activeTerminalSecret,
+  terminalId: activeTerminalId,
+  getTerminalId: () => activeTerminalId,
   uiDir,
   dbPath,
   backupDir: path.join(path.dirname(dbPath), 'backups'),
@@ -393,7 +451,7 @@ const server = createPosUiServer({
     const testUrl = override?.apiUrl ?? activeApiUrl;
     const testSecret = override?.terminalSecret ?? activeTerminalSecret;
     const client = testUrl
-      ? new EsisamaSyncClient({ baseUrl: testUrl, terminalId: cfg.terminalId, terminalSecret: testSecret })
+      ? new EsisamaSyncClient({ baseUrl: testUrl, terminalId: activeTerminalId, terminalSecret: testSecret })
       : syncClient;
     if (!client) {
       return { ok: false, error: 'Esisama Cloud API URL is not configured.' };
@@ -405,10 +463,86 @@ const server = createPosUiServer({
       return { ok: false, error: err instanceof Error ? err.message : 'Connection failed' };
     }
   },
-  onInitiateMomo: syncClient ? (req) => syncClient!.initiateMomoPayment(req) : undefined,
-  onCheckMomoStatus: syncClient ? (paymentId) => syncClient!.getMomoPaymentStatus(paymentId) : undefined,
+  onInitiateMomo: (req) => {
+    if (!syncClient) throw new Error('Esisama Cloud connector is not configured.');
+    return syncClient.initiateMomoPayment(req);
+  },
+  onCheckMomoStatus: (paymentId) => {
+    if (!syncClient) throw new Error('Esisama Cloud connector is not configured.');
+    return syncClient.getMomoPaymentStatus(paymentId);
+  },
+  getOnboardingReadiness: () => computeOnboardingReadiness(),
+  onPairTerminal: async ({ apiUrl, pairingCode, deviceName }) => {
+    const res = await pairTerminalWithCode(apiUrl, pairingCode, deviceName);
+    repo.setSetting('esisama_api_url', apiUrl);
+    repo.setSetting('esisama_terminal_secret_enc', protector.protect(res.terminal_secret));
+    repo.setSetting('esisama_terminal_id', res.terminal_id);
+    repo.setSetting('esisama_terminal_paired_at', res.paired_at_utc);
+    repo.setSetting('esisama_entitlement_public_key_pem', res.entitlement_public_key_pem);
+    repo.setSetting('esisama_onboarding_completed', 'false');
+    repo.setTerminalIdentity({
+      tenantId: res.tenant_id,
+      branchId: res.branch_id,
+      branchCode: res.branch_code,
+      registerId: res.register_id,
+      terminalId: res.terminal_id,
+      terminalCode: res.terminal_code,
+      registeredAtUtc: res.paired_at_utc,
+    });
+    printerSettings = {
+      ...printerSettings,
+      shopName: res.tenant_name || printerSettings.shopName,
+      branchCode: res.branch_code,
+      terminalCode: res.terminal_code,
+    };
+    repo.setSetting('printer_settings', JSON.stringify(printerSettings));
+    entitlements.registerPublicKey('esisama-entitlement-ed25519-v1', res.entitlement_public_key_pem);
+    rebuildConnector(apiUrl, res.terminal_secret, res.terminal_id);
+    repo.appendAuditLog('system', 'TERMINAL_PAIRED', {
+      tenantId: res.tenant_id,
+      branchCode: res.branch_code,
+      terminalId: res.terminal_id,
+      terminalCode: res.terminal_code,
+      keyPrefix: res.key_prefix,
+      pairedAtUtc: res.paired_at_utc,
+    });
+    return {
+      tenantName: res.tenant_name,
+      branchCode: res.branch_code,
+      terminalCode: res.terminal_code,
+      terminalId: res.terminal_id,
+      pairedAtUtc: res.paired_at_utc,
+    };
+  },
+  onOnboardingSync: async () => {
+    if (!catalogueSync) {
+      throw new Error('Pair this terminal with Esisama Cloud before syncing store data.');
+    }
+    await catalogueSync.syncOnce();
+    const readiness = computeOnboardingReadiness();
+    return {
+      productsCount: readiness.syncedCatalogueCount,
+      cashiersCount: readiness.syncedCashierCount,
+      entitlementMode: readiness.entitlementMode,
+    };
+  },
+  onCompleteOnboarding: () => {
+    const r = computeOnboardingReadiness();
+    if (!r.paired || r.syncedCashierCount === 0 || !r.offlineReady) {
+      throw new RangeError(
+        'Terminal must be paired and have synced staff + valid offline entitlement before continuing.',
+      );
+    }
+    repo.setSetting('esisama_onboarding_completed', 'true');
+    repo.appendAuditLog('system', 'DESKTOP_ONBOARDING_COMPLETED', {
+      terminalId: activeTerminalId,
+      productsCount: r.syncedCatalogueCount,
+      cashiersCount: r.syncedCashierCount,
+    });
+    return computeOnboardingReadiness();
+  },
   onSyncNow: async () => {
-    logger.info('SYNC_MANUAL_START', { terminalId: cfg.terminalId });
+    logger.info('SYNC_MANUAL_START', { terminalId: activeTerminalId });
     let synced = 0;
     let quarantined = 0;
     let failed = 0;
@@ -432,9 +566,9 @@ let isSyncRunning = false;
 let lastOutboxRunAt = 0;
 let lastCatalogueRunAt = 0;
 
-if (catalogueSync || outboxWorker) {
-  setInterval(async () => {
-    if (isSyncRunning) return;
+setInterval(async () => {
+  if (!catalogueSync && !outboxWorker) return;
+  if (isSyncRunning) return;
     if (repo.getSetting('auto_sync_enabled') === 'false') return;
 
     const outboxMs = Math.max(10, Number(repo.getSetting('outbox_interval_sec') ?? 30) || 30) * 1000;
@@ -457,11 +591,10 @@ if (catalogueSync || outboxWorker) {
       }
     } catch (err) {
       logger.warn('AUTO_SYNC_ERROR', { error: err instanceof Error ? err.message : String(err) });
-    } finally {
-      isSyncRunning = false;
-    }
-  }, 5000);
-}
+  } finally {
+    isSyncRunning = false;
+  }
+}, 5000);
 
 setTimeout(maybeRunPeriodicBackup, 3000);
 setInterval(maybeRunPeriodicBackup, 60_000);
@@ -469,7 +602,7 @@ setInterval(maybeRunPeriodicBackup, 60_000);
 server.listen(cfg.port, '127.0.0.1', () => {
   logger.info('SERVER_STARTED', {
     env: cfg.env,
-    terminalId: cfg.terminalId,
+    terminalId: activeTerminalId,
     port: cfg.port,
     logFile: logger.getLogFilePath(),
   });

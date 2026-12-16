@@ -9,6 +9,30 @@ export const routes: RouteRecordRaw[] = [
     meta: { public: true, title: 'Sign In' },
   },
   {
+    path: '/signup',
+    name: 'signup',
+    component: () => import('@/views/SignupView.vue'),
+    meta: { public: true, title: 'Start 14-Day Free Trial' },
+  },
+  {
+    path: '/verify-email',
+    name: 'verify-email',
+    component: () => import('@/views/VerifyEmailView.vue'),
+    meta: { public: true, title: 'Verify Email' },
+  },
+  {
+    path: '/activate',
+    name: 'activate-owner',
+    component: () => import('@/views/ActivateOwnerView.vue'),
+    meta: { public: true, title: 'Activate Business Account' },
+  },
+  {
+    path: '/platform',
+    name: 'platform-admin',
+    component: () => import('@/views/PlatformAdminView.vue'),
+    meta: { public: true, title: 'Esisama Platform Operator' },
+  },
+  {
     path: '/',
     component: () => import('@/components/AppShell.vue'),
     meta: { requiresAuth: true },
@@ -54,6 +78,12 @@ export const routes: RouteRecordRaw[] = [
         name: 'subscriptions',
         component: () => import('@/views/SubscriptionsView.vue'),
         meta: { title: 'Subscriptions & Entitlements', permission: 'subscriptions:manage' },
+      },
+      {
+        path: 'onboarding',
+        name: 'onboarding',
+        component: () => import('@/views/OnboardingWizardView.vue'),
+        meta: { title: 'Business Setup Wizard', permission: 'settings:manage' },
       },
       {
         path: 'unauthorized',

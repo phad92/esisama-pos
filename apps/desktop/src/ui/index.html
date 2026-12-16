@@ -7,6 +7,82 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
+  <!-- FIRST-RUN TERMINAL ACTIVATION WIZARD (shown on unpaired installs or supervisor re-pair) -->
+  <section id="onboarding-page" class="login-page" hidden>
+    <div class="login-card onboarding-card">
+      <div class="login-brand">
+        <div class="brand-mark">E</div>
+        <div>
+          <div class="brand-title">Esisama POS <span class="badge badge-gold">Terminal Setup</span></div>
+          <div class="brand-sub" id="onb-terminal-meta">Activate Physical Till · Offline-First SQLite</div>
+        </div>
+      </div>
+
+      <h1 class="login-heading">Activate This Terminal</h1>
+      <p class="muted">Connect this register to your Esisama Cloud shop, sync your catalogue &amp; cashiers, test the receipt printer, and verify offline readiness.</p>
+
+      <div class="onb-stepper">
+        <div class="onb-step">
+          <div class="onb-step-head">
+            <span class="badge badge-gold">Step 1</span>
+            <strong>Pair Terminal with Cloud</strong>
+            <span class="badge" id="onb-badge-paired">Pending</span>
+          </div>
+          <div class="form-grid">
+            <label>Esisama Cloud API URL
+              <input type="url" id="onb-api-url" placeholder="http://127.0.0.1:8000" value="http://127.0.0.1:8000" />
+            </label>
+            <label>Single-Use Pairing Code
+              <input type="text" id="onb-pairing-code" placeholder="ESI-XXXX-XXXX" autocomplete="off" />
+            </label>
+            <label>Till / Device Name (Optional)
+              <input type="text" id="onb-device-name" placeholder="Front Counter PC" />
+            </label>
+            <button type="button" class="btn btn-primary" id="onb-pair-btn">Pair This Terminal</button>
+          </div>
+        </div>
+
+        <div class="onb-step">
+          <div class="onb-step-head">
+            <span class="badge badge-gold">Step 2</span>
+            <strong>Download Store Catalogue &amp; Team</strong>
+            <span class="badge" id="onb-badge-sync">Waiting</span>
+          </div>
+          <p class="muted" id="onb-sync-summary">Not synced yet.</p>
+          <button type="button" class="btn btn-ghost" id="onb-sync-btn" disabled>Sync Catalogue &amp; Staff</button>
+        </div>
+
+        <div class="onb-step">
+          <div class="onb-step-head">
+            <span class="badge badge-gold">Step 3</span>
+            <strong>Receipt Printer Check</strong>
+            <span class="badge" id="onb-badge-hw">Optional</span>
+          </div>
+          <div class="form-grid">
+            <label>Receipt Printer Name
+              <input type="text" id="onb-printer-name" value="Generic / Text Only" />
+            </label>
+            <button type="button" class="btn btn-ghost" id="onb-test-print-btn">Print Local Test Receipt</button>
+          </div>
+          <p class="muted">Local ESC/POS hardware check only — never creates a sale or ledger entry.</p>
+        </div>
+
+        <div class="onb-step">
+          <div class="onb-step-head">
+            <span class="badge badge-gold">Step 4</span>
+            <strong>Offline Readiness Verification</strong>
+            <span class="badge" id="onb-badge-ready">Incomplete</span>
+          </div>
+          <ul class="onb-check-list" id="onb-check-list"></ul>
+          <div class="auth-error" id="onb-error" aria-live="assertive"></div>
+          <div class="card-actions">
+            <button type="button" class="btn btn-primary btn-charge" id="onb-finish-btn" disabled>Open Cashier Sign In</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- DEDICATED LOGIN PAGE (shown on initial sign-in or full sign-out) -->
   <section id="login-page" class="login-page" hidden>
     <div class="login-card">
@@ -799,6 +875,11 @@
             <h2>Guided Terminal Setup Checklist</h2>
             <p class="muted">Confirm terminal readiness and update safety gate before trading or upgrading.</p>
             <ul class="setup-checklist" id="setup-checklist"></ul>
+            <div class="card-actions mt-16 supervisor-only" data-supervisor-only>
+              <button type="button" class="btn btn-ghost" id="open-terminal-onboarding-btn">
+                Terminal Setup / Re-pair Wizard
+              </button>
+            </div>
           </section>
 
           <section class="panel settings-panel supervisor-only" data-supervisor-only data-settings-panel="backups" id="backups-panel">

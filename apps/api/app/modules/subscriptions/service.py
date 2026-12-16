@@ -70,18 +70,50 @@ async def issue_entitlement_snapshot_dict(
     )
     next_seq = last_seq + 1
     now = utc_now()
-    grace_expires = now + timedelta(hours=settings.entitlement_offline_grace_hours)
+    offline_window_end = now + timedelta(hours=settings.entitlement_offline_grace_hours)
 
-    effective_status = sub.status if sub else "active"
-    if sub and effective_status in ("trialing", "active", "past_due", "grace_period"):
+    if sub is None:
+        effective_status = "active"
+        grace_expires = offline_window_end
+    elif sub.status == "trialing":
+        period_end = ensure_utc(sub.current_period_end)
+        if now > period_end:
+            effective_status = "expired"
+            grace_expires = now
+        else:
+            effective_status = "trialing"
+            grace_expires = min(offline_window_end, period_end)
+    elif sub.status == "active":
+        period_end = ensure_utc(sub.current_period_end)
         effective_grace = (
-            ensure_utc(sub.grace_until)
-            if sub.grace_until
-            else ensure_utc(sub.current_period_end)
-            + timedelta(hours=settings.entitlement_offline_grace_hours)
+            max(period_end, ensure_utc(sub.grace_until))
+            if sub.grace_until is not None
+            else period_end + timedelta(hours=settings.entitlement_offline_grace_hours)
         )
         if now > effective_grace:
             effective_status = "expired"
+            grace_expires = now
+        elif now > period_end:
+            effective_status = "grace_period"
+            grace_expires = min(offline_window_end, effective_grace)
+        else:
+            effective_status = "active"
+            grace_expires = min(offline_window_end, effective_grace)
+    elif sub.status in ("past_due", "grace_period"):
+        effective_grace = (
+            ensure_utc(sub.grace_until)
+            if sub.grace_until is not None
+            else ensure_utc(sub.current_period_end)
+        )
+        if now > effective_grace:
+            effective_status = "expired"
+            grace_expires = now
+        else:
+            effective_status = "grace_period"
+            grace_expires = min(offline_window_end, effective_grace)
+    else:
+        effective_status = sub.status
+        grace_expires = now
 
     payload: dict[str, Any] = {
         "grace_expires_at_utc": to_utc_iso(grace_expires),

@@ -28,51 +28,15 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
-async def authenticate_user(
+async def issue_user_session_for_tenant(
     session: AsyncSession,
     *,
-    email: str,
-    password: str,
-    requested_tenant_id: uuid.UUID | None = None,
+    user: User,
+    tenant_id: uuid.UUID,
+    membership_id: uuid.UUID,
+    audit_action: str = "AUTH_LOGIN",
 ) -> dict[str, object]:
-    """
-    Authenticate email + password (Argon2id), verify tenant membership, issue JWT + refresh token.
-    """
-    normalized_email = email.strip().lower()
-    user = (
-        await session.execute(select(User).where(func.lower(User.email) == normalized_email))
-    ).scalar_one_or_none()
-    if not user or not user.is_active or not verify_password(user.password_hash, password):
-        raise AuthError("AUTH_INVALID_CREDENTIALS", "Invalid email or password.")
-
-    membership_rows = (
-        await session.execute(
-            text("SELECT id, tenant_id, status FROM resolve_user_memberships(:uid)"),
-            {"uid": str(user.id)},
-        )
-    ).all()
-
-    active_memberships = [row for row in membership_rows if row.status == "active"]
-    if not active_memberships:
-        raise ForbiddenError("TENANT_MEMBERSHIP_REVOKED", "No active tenant membership found.")
-
-    selected = None
-    if requested_tenant_id is not None:
-        for row in active_memberships:
-            if uuid.UUID(str(row.tenant_id)) == requested_tenant_id:
-                selected = row
-                break
-        if selected is None:
-            raise ForbiddenError(
-                "TENANT_ACCESS_DENIED",
-                "User is not an active member of the requested tenant.",
-            )
-    else:
-        selected = active_memberships[0]
-
-    tenant_id = uuid.UUID(str(selected.tenant_id))
-    membership_id = uuid.UUID(str(selected.id))
-
+    """Bind tenant RLS and mint JWT access token + rotating refresh token for a verified user."""
     await set_tenant_rls(session, tenant_id)
 
     tenant = (await session.execute(select(Tenant).where(Tenant.id == tenant_id))).scalar_one()
@@ -106,7 +70,7 @@ async def authenticate_user(
         session,
         tenant_id=tenant_id,
         actor_user_id=user.id,
-        action="AUTH_LOGIN",
+        action=audit_action,
         entity_type="user",
         entity_id=user.id,
         metadata={"roles": roles},
@@ -131,12 +95,76 @@ async def authenticate_user(
             "country_code": tenant.country_code,
             "currency_code": tenant.currency_code,
             "tin": tenant.tin,
+            "business_type": tenant.business_type,
             "prices_include_tax": t_settings.prices_include_tax if t_settings else True,
+            "onboarding_status": t_settings.onboarding_status if t_settings else "completed",
         },
         "role": roles[0] if roles else "cashier",
         "roles": roles,
         "permissions": sorted(perms),
     }
+
+
+async def authenticate_user(
+    session: AsyncSession,
+    *,
+    email: str,
+    password: str,
+    requested_tenant_id: uuid.UUID | None = None,
+) -> dict[str, object]:
+    """
+    Authenticate email + password (Argon2id), verify email & tenant membership,
+    and issue JWT + refresh token.
+    """
+    normalized_email = email.strip().lower()
+    user = (
+        await session.execute(select(User).where(func.lower(User.email) == normalized_email))
+    ).scalar_one_or_none()
+    if not user or not verify_password(user.password_hash, password):
+        raise AuthError("AUTH_INVALID_CREDENTIALS", "Invalid email or password.")
+    if user.email_verified_at is None:
+        raise ForbiddenError(
+            "EMAIL_NOT_VERIFIED",
+            "Please verify your email address before signing in.",
+        )
+    if not user.is_active:
+        raise AuthError("AUTH_INVALID_CREDENTIALS", "Invalid email or password.")
+
+    membership_rows = (
+        await session.execute(
+            text("SELECT id, tenant_id, status FROM resolve_user_memberships(:uid)"),
+            {"uid": str(user.id)},
+        )
+    ).all()
+
+    active_memberships = [row for row in membership_rows if row.status == "active"]
+    if not active_memberships:
+        raise ForbiddenError("TENANT_MEMBERSHIP_REVOKED", "No active tenant membership found.")
+
+    selected = None
+    if requested_tenant_id is not None:
+        for row in active_memberships:
+            if uuid.UUID(str(row.tenant_id)) == requested_tenant_id:
+                selected = row
+                break
+        if selected is None:
+            raise ForbiddenError(
+                "TENANT_ACCESS_DENIED",
+                "User is not an active member of the requested tenant.",
+            )
+    else:
+        selected = active_memberships[0]
+
+    tenant_id = uuid.UUID(str(selected.tenant_id))
+    membership_id = uuid.UUID(str(selected.id))
+
+    return await issue_user_session_for_tenant(
+        session,
+        user=user,
+        tenant_id=tenant_id,
+        membership_id=membership_id,
+        audit_action="AUTH_LOGIN",
+    )
 
 
 async def rotate_refresh_token(
@@ -205,7 +233,13 @@ async def rotate_refresh_token(
             )
         )
     ).scalar_one_or_none()
-    if not user or not user.is_active or not membership or membership.status != "active":
+    if (
+        not user
+        or not user.is_active
+        or user.email_verified_at is None
+        or not membership
+        or membership.status != "active"
+    ):
         existing.revoked_at = now
         raise ForbiddenError("TENANT_MEMBERSHIP_REVOKED", "User or tenant membership is inactive.")
 

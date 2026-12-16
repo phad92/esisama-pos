@@ -13,6 +13,7 @@ import {
   Moon,
   Package,
   ReceiptText,
+  Sparkles,
   Sun,
 } from 'lucide-vue-next';
 import { orgStaffApi } from '@/api/endpoints';
@@ -52,7 +53,22 @@ const navItems: NavItem[] = [
   { name: 'subscriptions', to: '/subscriptions', label: 'Billing & Entitlements', permission: 'subscriptions:manage', icon: CreditCard },
 ];
 
-const visibleNavItems = computed(() => navItems.filter((item) => auth.hasPermission(item.permission)));
+const visibleNavItems = computed(() => {
+  const base = navItems.filter((item) => auth.hasPermission(item.permission));
+  if (auth.onboardingStatus !== 'completed' && auth.hasPermission('settings:manage')) {
+    return [
+      {
+        name: 'onboarding',
+        to: '/onboarding',
+        label: 'Setup Wizard',
+        permission: 'settings:manage',
+        icon: Sparkles,
+      },
+      ...base,
+    ];
+  }
+  return base;
+});
 
 function onBranchChange(event: Event): void {
   const target = event.target as HTMLSelectElement;

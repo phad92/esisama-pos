@@ -24,6 +24,8 @@ export interface AuthUserDto {
   is_active?: boolean;
 }
 
+export type OnboardingStatus = 'not_started' | 'in_progress' | 'completed';
+
 export interface AuthTenantDto {
   id: string;
   slug: string;
@@ -32,6 +34,7 @@ export interface AuthTenantDto {
   currency_code: string;
   tin?: string | null;
   prices_include_tax?: boolean;
+  onboarding_status?: OnboardingStatus;
 }
 
 export interface AuthTokensResponse {
@@ -104,8 +107,16 @@ export interface TerminalDto {
   device_name: string | null;
   status: 'active' | 'revoked' | 'retired';
   min_supported_version?: string;
+  paired_at_utc?: string | null;
   last_seen_at_utc?: string | null;
   key_prefix?: string | null;
+}
+
+export interface TerminalPairingCodeResponse {
+  pairing_code: string;
+  terminal_id: string;
+  terminal_code: string;
+  expires_at_utc: string;
 }
 
 export interface RegisterTerminalRequest {
@@ -539,3 +550,227 @@ export interface RecordSubscriptionMomoPaymentRequest {
 }
 
 export type TaxConfigurationItemDto = TaxConfigurationDto;
+
+export interface TenantSettingsDto {
+  tenant_id: string;
+  slug: string;
+  name: string;
+  country_code: string;
+  currency_code: string;
+  tin: string | null;
+  business_type: string | null;
+  contact_email: string | null;
+  contact_phone: string | null;
+  prices_include_tax: boolean;
+  default_tax_config_id: string | null;
+  receipt_footer: string | null;
+  allow_momo_supervisor_override: boolean;
+  inventory_tracking_enabled: boolean;
+  onboarding_status: OnboardingStatus;
+}
+
+export interface UpdateTenantSettingsRequest {
+  name?: string;
+  tin?: string | null;
+  business_type?: string | null;
+  contact_email?: string | null;
+  contact_phone?: string | null;
+  prices_include_tax?: boolean;
+  default_tax_config_id?: string | null;
+  receipt_footer?: string | null;
+  allow_momo_supervisor_override?: boolean;
+  inventory_tracking_enabled?: boolean;
+}
+
+export interface RegisterBusinessRequest {
+  business_name: string;
+  owner_full_name: string;
+  owner_email: string;
+  password: string;
+  owner_phone?: string;
+  business_type?: string;
+  tin?: string;
+  slug?: string;
+  country_code?: string;
+  currency_code?: string;
+}
+
+export interface RegisterBusinessResponse {
+  tenant_id: string;
+  slug: string;
+  name: string;
+  owner_email: string;
+  subscription_status: SubscriptionStatus;
+  trial_ends_at_utc: string;
+  verification_required: boolean;
+  dev_verification_token?: string;
+}
+
+export interface OnboardingReadinessDto {
+  business_ready: boolean;
+  operations_ready: boolean;
+  branch_ready: boolean;
+  terminal_created: boolean;
+  terminal_ready: boolean;
+  team_ready: boolean;
+  products_ready: boolean;
+  stock_ready: boolean;
+  inventory_tracking_enabled: boolean;
+  ready_to_sell: boolean;
+  counts: {
+    branches: number;
+    registers: number;
+    terminals: number;
+    paired_terminals: number;
+    staff_with_pin: number;
+    products: number;
+    stock_movements: number;
+  };
+}
+
+export interface OnboardingStateDto {
+  onboarding_status: OnboardingStatus;
+  onboarding_current_step: string;
+  onboarding_completed_steps: string[];
+  onboarding_completed_at_utc: string | null;
+  inventory_tracking_enabled: boolean;
+  readiness: OnboardingReadinessDto;
+}
+
+export interface OnboardingAuthResult extends AuthSessionResponse {
+  onboarding: OnboardingStateDto;
+}
+
+export interface UpdateOnboardingStateRequest {
+  current_step?: string;
+  completed_steps?: string[];
+  inventory_tracking_enabled?: boolean;
+  mark_complete?: boolean;
+}
+
+export interface CsvImportPreviewRow {
+  row_number: number;
+  sku: string;
+  name: string;
+  variant_name: string;
+  category: string | null;
+  barcode: string | null;
+  unit_price: string;
+  cost_price: string;
+  tax_class: TaxClass;
+  track_inventory: boolean;
+  opening_stock: string;
+}
+
+export interface CsvImportPreviewRowError {
+  row_number: number;
+  sku: string;
+  name: string;
+  errors: string[];
+}
+
+export interface CsvImportPreviewResponse {
+  batch_id: string;
+  payload_sha256: string;
+  expires_at_utc: string;
+  summary: {
+    total_rows: number;
+    valid_count: number;
+    error_count: number;
+    duplicate_count: number;
+  };
+  valid_rows: CsvImportPreviewRow[];
+  error_rows: CsvImportPreviewRowError[];
+  error_report_csv: string;
+}
+
+export interface CsvImportCommitResponse {
+  batch_id: string;
+  status: 'committed';
+  already_committed: boolean;
+  summary: {
+    total_rows: number;
+    valid_count: number;
+    error_count: number;
+    duplicate_count: number;
+    imported_count?: number;
+    stocked_count?: number;
+    error_rows_csv_available?: boolean;
+  };
+}
+
+export interface PlatformOperatorAuth {
+  platformKey: string;
+  operatorId: string;
+}
+
+export interface PlatformTenantSummaryDto {
+  id: string;
+  slug: string;
+  name: string;
+  status: string;
+  business_type: string | null;
+  tin: string | null;
+  contact_email: string | null;
+  onboarding_status: OnboardingStatus;
+  ready_to_sell: boolean;
+  subscription_status: SubscriptionStatus | null;
+  trial_ends_at_utc: string | null;
+  created_at_utc: string;
+}
+
+export interface PlatformCreateTenantRequest {
+  business_name: string;
+  owner_email: string;
+  owner_full_name: string;
+  owner_phone?: string;
+  business_type?: string;
+  tin?: string;
+  slug?: string;
+}
+
+export interface PlatformCreateTenantResponse {
+  tenant_id: string;
+  slug: string;
+  name: string;
+  user_id: string;
+  owner_email: string;
+  subscription_status: SubscriptionStatus;
+  trial_ends_at_utc: string;
+  activation_token: string;
+  activation_url: string;
+}
+
+export interface PlatformTenantDetailDto {
+  tenant: {
+    id: string;
+    slug: string;
+    name: string;
+    status: string;
+    business_type: string | null;
+    tin: string | null;
+    contact_email: string | null;
+    contact_phone: string | null;
+  };
+  onboarding: OnboardingStateDto;
+  subscription: {
+    status: SubscriptionStatus | null;
+    plan_code: string | null;
+    current_period_end_utc: string | null;
+  };
+  terminals: Array<{
+    id: string;
+    code: string;
+    device_name: string | null;
+    status: string;
+    paired_at_utc: string | null;
+    last_seen_at_utc: string | null;
+  }>;
+  audit_events: Array<{
+    id: string;
+    action: string;
+    entity_type: string | null;
+    metadata: Record<string, unknown>;
+    occurred_at_utc: string;
+  }>;
+}

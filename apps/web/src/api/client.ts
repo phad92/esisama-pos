@@ -75,12 +75,31 @@ export class EsisamaApiClient {
   }
 
   public async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+    const { parsed } = await this.execute(path, options, 'application/json');
+
+    if (isSuccessEnvelope<T>(parsed)) {
+      return parsed.data;
+    }
+
+    return parsed as T;
+  }
+
+  public async requestText(path: string, options: RequestOptions = {}): Promise<string> {
+    const { rawText } = await this.execute(path, options, 'text/csv, text/plain, */*');
+    return rawText;
+  }
+
+  private async execute(
+    path: string,
+    options: RequestOptions,
+    acceptHeader: string,
+  ): Promise<{ rawText: string; parsed: unknown }> {
     const method = options.method ?? 'GET';
     const requestId = generateUuidV7();
     const url = buildUrl(this.baseUrl, path, options.query);
 
     const headers: Record<string, string> = {
-      Accept: 'application/json',
+      Accept: acceptHeader,
       'X-Request-ID': requestId,
       ...options.headers,
     };
@@ -123,7 +142,7 @@ export class EsisamaApiClient {
     ) {
       const refreshed = await this.attemptTokenRefresh();
       if (refreshed) {
-        return this.request<T>(path, { ...options, skipRefreshRetry: true });
+        return this.execute(path, { ...options, skipRefreshRetry: true }, acceptHeader);
       }
       this.tokenAccessor.onAuthInvalidated();
     }
@@ -144,11 +163,7 @@ export class EsisamaApiClient {
       throw parseApiErrorResponse(parsed, response.status, responseReqId);
     }
 
-    if (isSuccessEnvelope<T>(parsed)) {
-      return parsed.data;
-    }
-
-    return parsed as T;
+    return { rawText, parsed };
   }
 
   private async attemptTokenRefresh(): Promise<boolean> {

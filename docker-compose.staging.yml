@@ -90,6 +90,8 @@ services:
       MOMO_WEBHOOK_SECRET: ${MOMO_WEBHOOK_SECRET:?MOMO_WEBHOOK_SECRET must be set}
       HUBTEL_WEBHOOK_SECRET: ${HUBTEL_WEBHOOK_SECRET:-}
       PAYSTACK_WEBHOOK_SECRET: ${PAYSTACK_WEBHOOK_SECRET:-}
+      PLATFORM_ADMIN_API_KEY: ${PLATFORM_ADMIN_API_KEY:-}
+      APP_WEB_BASE_URL: ${APP_WEB_BASE_URL:-https://admin.esisama.local}
       CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS must be set}
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready').read()\""]
