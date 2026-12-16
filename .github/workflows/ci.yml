@@ -369,6 +369,20 @@ jobs:
           API_PID=$!
           popd >/dev/null
 
+          api_ready=0
+          for _ in $(seq 1 30); do
+            if curl -fsS "http://127.0.0.1:8000/api/v1/health/ready" >/dev/null 2>&1; then
+              api_ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$api_ready" -ne 1 ]; then
+            echo "API failed readiness check"
+            cat /tmp/e2e-api.log || true
+            exit 1
+          fi
+
           pnpm --filter @esisama/web exec vite preview --host 127.0.0.1 --port 5173 --strictPort >/tmp/e2e-web.log 2>&1 &
           WEB_PID=$!
 
@@ -382,7 +396,6 @@ jobs:
           DESKTOP_PID=$!
 
           for url in \
-            "http://127.0.0.1:8000/api/v1/health/ready" \
             "http://127.0.0.1:5173" \
             "http://127.0.0.1:4173"
           do
@@ -402,6 +415,20 @@ jobs:
               exit 1
             fi
           done
+
+          cashiers_ready=0
+          for _ in $(seq 1 20); do
+            if curl -fsS "http://127.0.0.1:4173/api/state" | python -c "import json,sys; d=json.load(sys.stdin); sys.exit(0 if len(d.get('cashiers', [])) > 0 else 1)" 2>/dev/null; then
+              cashiers_ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$cashiers_ready" -ne 1 ]; then
+            echo "Desktop UI failed to populate cached cashiers from startup sync"
+            echo "--- DESKTOP LOG ---" && cat /tmp/e2e-desktop.log || true
+            exit 1
+          fi
 
           pushd tests/e2e >/dev/null
           E2E_SCREENSHOT_DIR=test-results/screenshots \
