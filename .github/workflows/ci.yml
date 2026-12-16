@@ -80,10 +80,10 @@ jobs:
       - name: Build Web Admin production bundle
         run: pnpm --filter @esisama/web build
 
-      - name: Build Desktop POS TypeScript & verify packaging config
+      - name: Build Desktop POS TypeScript & generate non-secret packaging env
         run: |
           pnpm --filter @esisama/desktop build
-          node scripts/prepare-package-env.mjs || true
+          node scripts/prepare-package-env.mjs --ci-defaults
 
       - name: Dependency vulnerability audit (pnpm)
         run: pnpm audit --prod --audit-level=high
@@ -120,17 +120,38 @@ jobs:
       - name: Run Desktop tests on Windows
         run: pnpm --filter @esisama/desktop test
 
+      - name: Generate allowlisted non-secret desktop packaging env
+        run: node scripts/prepare-package-env.mjs --ci-defaults
+
       - name: Verify electron-builder Windows dir target (unsigned CI check)
         shell: pwsh
         run: |
           pnpm --filter @esisama/desktop exec electron-builder --win dir --publish never
 
+      - name: Assert packaged app.env exists and contains zero forbidden secrets
+        shell: pwsh
+        run: |
+          $envFile = "apps/desktop/release/win-unpacked/resources/app.env"
+          if (-not (Test-Path $envFile)) {
+            throw "Missing packaged config file: $envFile"
+          }
+          $raw = Get-Content -Path $envFile -Raw
+          foreach ($line in ($raw -split "\r?\n")) {
+            $trimmed = $line.Trim()
+            if (-not $trimmed -or $trimmed.StartsWith("#")) { continue }
+            $key = ($trimmed -split "=", 2)[0].Trim()
+            if ($key -ne "ESISAMA_ENTITLEMENT_PUBLIC_KEY_PEM" -and $key -match "(?i)(SECRET|PRIVATE_KEY|PASSWORD|API_KEY|TOKEN|DATABASE_URL|GRA_KEY)") {
+              throw "Forbidden secret key '$key' leaked into packaged $envFile"
+            }
+          }
+          Write-Host "Verified packaged $envFile contains only safe non-secret config."
+
   python-api-quality-migrations-and-tests:
-    name: FastAPI Lint, Mypy, Alembic, Security & Pytest (PostgreSQL 16)
+    name: FastAPI Lint, Mypy, Alembic, Security & Pytest (PostgreSQL 18)
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:18-alpine
         env:
           POSTGRES_USER: ${{ env.POSTGRES_USER }}
           POSTGRES_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
@@ -166,6 +187,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
+          python -m pip list --format=freeze --exclude-editable | grep -v '^esisama-api==' > /tmp/requirements-third-party.txt
           pip install pip-audit bandit
 
       - name: Ruff format and lint check
@@ -191,15 +213,18 @@ jobs:
         run: |
           python -c "from app.main import app; schema = app.openapi(); assert '/api/v1/health/live' in schema['paths']"
 
-      - name: Run Pytest suite (PostgreSQL 16 + RLS + cross-language tax vectors)
+      - name: Run Pytest suite (PostgreSQL 18 + RLS + cross-language tax vectors)
         working-directory: apps/api
         run: pytest -v --tb=short
 
-      - name: Backend dependency & static security checks (pip-audit & bandit)
+      - name: Backend third-party dependency vulnerability audit (pip-audit)
         working-directory: apps/api
-        run: |
-          pip-audit --strict --progress-spinner=off
-          bandit -r app -ll -q
+        run: pip-audit -r /tmp/requirements-third-party.txt --no-deps --strict --progress-spinner=off
+
+      - name: Backend static security analysis (Bandit)
+        if: ${{ !cancelled() }}
+        working-directory: apps/api
+        run: bandit -r app -ll -q
 
   docker-build-check:
     name: Docker Compose & API Container Build Check
@@ -211,6 +236,19 @@ jobs:
       - name: Validate docker-compose.yml syntax
         run: docker compose config -q
 
+      - name: Validate docker-compose.staging.yml syntax & required secrets
+        env:
+          POSTGRES_DB: esisama_staging
+          POSTGRES_USER: esisama_migrator
+          POSTGRES_PASSWORD: ci-staging-migrator-password
+          POSTGRES_APP_PASSWORD: ci-staging-app-password
+          JWT_SECRET_KEY: ci-staging-jwt-secret-key-at-least-32-chars
+          ENTITLEMENT_ED25519_PRIVATE_KEY_PEM: ci-dummy-private-key-for-compose-parse
+          MOMO_WEBHOOK_SECRET: ci-staging-momo-webhook-secret
+          CORS_ORIGINS: '["https://staging-admin.esisama.example.com"]'
+          STAGING_API_DOMAIN: staging-api.esisama.example.com
+        run: docker compose -f docker-compose.staging.yml config -q
+
       - name: Build API Docker image
         run: docker build -f apps/api/Dockerfile -t esisama-api:ci .
 
@@ -220,7 +258,7 @@ jobs:
     needs: [js-ts-quality-and-builds, python-api-quality-migrations-and-tests]
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:18-alpine
         env:
           POSTGRES_USER: ${{ env.POSTGRES_USER }}
           POSTGRES_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
@@ -241,6 +279,8 @@ jobs:
       GRA_EVAT_MODE: mock
       API_BASE_URL: http://127.0.0.1:8000
       WEB_BASE_URL: http://127.0.0.1:5173
+      DESKTOP_UI_URL: http://127.0.0.1:4173
+      VITE_API_BASE_URL: http://127.0.0.1:8000/api/v1
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -270,6 +310,7 @@ jobs:
           pnpm --filter @esisama/contracts build
           pnpm --filter @esisama/tax-engine build
           pnpm --filter @esisama/desktop build
+          pnpm --filter @esisama/web build
           python -m pip install --upgrade pip
           pip install -e "apps/api"
 
@@ -279,27 +320,101 @@ jobs:
           npm ci || npm install
           npx playwright install --with-deps chromium
 
-      - name: Run migrations, seed, start API & Web, and run Playwright E2E
+      - name: Run migrations, seed, start API, Web & Desktop UI, and run Playwright E2E
         run: |
-          cd apps/api
-          alembic upgrade head
-          python -m app.cli seed
-          uvicorn app.main:app --host 127.0.0.1 --port 8000 &
-          API_PID=$!
-          cd ../web
-          pnpm exec vite preview --host 127.0.0.1 --port 5173 &
-          WEB_PID=$!
-          cd ../../tests/e2e
-          npx wait-on http://127.0.0.1:8000/api/v1/health/ready http://127.0.0.1:5173 || sleep 5
-          npx playwright test
-          STATUS=$?
-          kill $API_PID $WEB_PID || true
-          exit $STATUS
+          set -euo pipefail
+          API_PID=""
+          WEB_PID=""
+          DESKTOP_PID=""
+          cleanup() {
+            kill $API_PID $WEB_PID $DESKTOP_PID 2>/dev/null || true
+          }
+          trap cleanup EXIT
 
-      - name: Upload Playwright report on failure
-        if: failure()
+          eval "$(python - <<'PY'
+          import shlex
+          from cryptography.hazmat.primitives import serialization
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+          priv = Ed25519PrivateKey.generate()
+          priv_pem = priv.private_bytes(
+              encoding=serialization.Encoding.PEM,
+              format=serialization.PrivateFormat.PKCS8,
+              encryption_algorithm=serialization.NoEncryption(),
+          ).decode("utf-8").replace("\n", "\\n")
+          pub_pem = priv.public_key().public_bytes(
+              encoding=serialization.Encoding.PEM,
+              format=serialization.PublicFormat.SubjectPublicKeyInfo,
+          ).decode("utf-8").replace("\n", "\\n")
+          print(f"export ENTITLEMENT_ED25519_PRIVATE_KEY_PEM={shlex.quote(priv_pem)}")
+          print(f"export ENTITLEMENT_ED25519_PUBLIC_KEY_PEM={shlex.quote(pub_pem)}")
+          print(f"export ESISAMA_ENTITLEMENT_PUBLIC_KEY_PEM={shlex.quote(pub_pem)}")
+          PY
+          )"
+
+          pushd apps/api >/dev/null
+          alembic upgrade head
+          SEED_JSON="$(python -m app.cli seed)"
+          eval "$(python - "$SEED_JSON" <<'PY'
+          import json
+          import shlex
+          import sys
+
+          data = json.loads(sys.argv[1])
+          print(f"export ESISAMA_TERMINAL_ID={shlex.quote(data['terminal_id'])}")
+          print(f"export ESISAMA_TERMINAL_SECRET={shlex.quote(data['terminal_secret'])}")
+          PY
+          )"
+          uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/e2e-api.log 2>&1 &
+          API_PID=$!
+          popd >/dev/null
+
+          pnpm --filter @esisama/web exec vite preview --host 127.0.0.1 --port 5173 --strictPort >/tmp/e2e-web.log 2>&1 &
+          WEB_PID=$!
+
+          ESISAMA_ENV=development \
+          ESISAMA_UI_PORT=4173 \
+          ESISAMA_API_URL=http://127.0.0.1:8000 \
+          ESISAMA_GRA_MODE=mock \
+          ESISAMA_DB_PATH=/tmp/esisama-e2e.sqlite \
+          ESISAMA_ALLOW_DEMO=0 \
+          node apps/desktop/dist/electron/start-ui.js >/tmp/e2e-desktop.log 2>&1 &
+          DESKTOP_PID=$!
+
+          for url in \
+            "http://127.0.0.1:8000/api/v1/health/ready" \
+            "http://127.0.0.1:5173" \
+            "http://127.0.0.1:4173"
+          do
+            ready=0
+            for _ in $(seq 1 30); do
+              if curl -fsS "$url" >/dev/null 2>&1; then
+                ready=1
+                break
+              fi
+              sleep 1
+            done
+            if [ "$ready" -ne 1 ]; then
+              echo "Service failed readiness check: $url"
+              echo "--- API LOG ---" && cat /tmp/e2e-api.log || true
+              echo "--- WEB LOG ---" && cat /tmp/e2e-web.log || true
+              echo "--- DESKTOP LOG ---" && cat /tmp/e2e-desktop.log || true
+              exit 1
+            fi
+          done
+
+          pushd tests/e2e >/dev/null
+          E2E_SCREENSHOT_DIR=test-results/screenshots \
+          ESISAMA_MOMO_WEBHOOK_SECRET=ci-momo-webhook-secret \
+          npx playwright test
+          popd >/dev/null
+
+      - name: Archive Playwright E2E report and screenshots
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: playwright-e2e-report
-          path: tests/e2e/playwright-report/
+          path: |
+            tests/e2e/playwright-report/
+            tests/e2e/test-results/
           retention-days: 7

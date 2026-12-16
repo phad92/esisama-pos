@@ -1,0 +1,123 @@
+# Standalone Technical Staging Stack (PostgreSQL 18 + Private DB Network + TLS Proxy + Least-Privilege Role)
+# Usage:
+#   1. Copy deploy/staging/.env.staging.example to .env.staging and populate unique staging secrets.
+#   2. Start postgres:
+#        docker compose -f docker-compose.staging.yml --env-file .env.staging up -d postgres
+#   3. Run explicit migration job (never coupled to API startup):
+#        docker compose -f docker-compose.staging.yml --env-file .env.staging --profile ops run --rm migrate
+#   4. Start API and TLS proxy:
+#        docker compose -f docker-compose.staging.yml --env-file .env.staging up -d api proxy
+
+networks:
+  esisama_private:
+    driver: bridge
+    internal: true
+  esisama_edge:
+    driver: bridge
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: esisama-staging-postgres
+    restart: unless-stopped
+    networks:
+      - esisama_private
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB must be set}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER must be set}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD must be set}
+    volumes:
+      - esisama_staging_pgdata:/var/lib/postgresql/data
+      - ./deploy/staging/postgres/01-init-app-role.sh:/docker-entrypoint-initdb.d/01-init-app-role.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:?POSTGRES_USER must be set} -d ${POSTGRES_DB:?POSTGRES_DB must be set}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: esisama-staging-migrate
+    profiles: ["ops"]
+    restart: "no"
+    networks:
+      - esisama_private
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: staging
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?POSTGRES_USER must be set}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:?POSTGRES_DB must be set}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set}
+      ENTITLEMENT_ED25519_PRIVATE_KEY_PEM: ${ENTITLEMENT_ED25519_PRIVATE_KEY_PEM:?ENTITLEMENT_ED25519_PRIVATE_KEY_PEM must be set}
+      MOMO_PROVIDER: ${MOMO_PROVIDER:-simulator}
+      MOMO_WEBHOOK_SECRET: ${MOMO_WEBHOOK_SECRET:?MOMO_WEBHOOK_SECRET must be set}
+      HUBTEL_WEBHOOK_SECRET: ${HUBTEL_WEBHOOK_SECRET:-}
+      PAYSTACK_WEBHOOK_SECRET: ${PAYSTACK_WEBHOOK_SECRET:-}
+      GRA_EVAT_MODE: ${GRA_EVAT_MODE:-mock}
+      GRA_EVAT_BASE_URL: ${GRA_EVAT_BASE_URL:-}
+      GRA_EVAT_API_KEY: ${GRA_EVAT_API_KEY:-}
+    command: ["alembic", "upgrade", "head"]
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: esisama-staging-api
+    restart: unless-stopped
+    networks:
+      - esisama_private
+      - esisama_edge
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: staging
+      DATABASE_URL: postgresql+psycopg://esisama_app:${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:?POSTGRES_DB must be set}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set}
+      JWT_ACCESS_TTL_MINUTES: ${JWT_ACCESS_TTL_MINUTES:-15}
+      REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
+      ENTITLEMENT_ED25519_PRIVATE_KEY_PEM: ${ENTITLEMENT_ED25519_PRIVATE_KEY_PEM:?ENTITLEMENT_ED25519_PRIVATE_KEY_PEM must be set}
+      ENTITLEMENT_ED25519_PUBLIC_KEY_PEM: ${ENTITLEMENT_ED25519_PUBLIC_KEY_PEM:-}
+      GRA_EVAT_MODE: ${GRA_EVAT_MODE:-mock}
+      GRA_EVAT_BASE_URL: ${GRA_EVAT_BASE_URL:-}
+      GRA_EVAT_API_KEY: ${GRA_EVAT_API_KEY:-}
+      MOMO_PROVIDER: ${MOMO_PROVIDER:-simulator}
+      MOMO_WEBHOOK_SECRET: ${MOMO_WEBHOOK_SECRET:?MOMO_WEBHOOK_SECRET must be set}
+      HUBTEL_WEBHOOK_SECRET: ${HUBTEL_WEBHOOK_SECRET:-}
+      PAYSTACK_WEBHOOK_SECRET: ${PAYSTACK_WEBHOOK_SECRET:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS must be set}
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready').read()\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  proxy:
+    image: caddy:2-alpine
+    container_name: esisama-staging-proxy
+    restart: unless-stopped
+    networks:
+      - esisama_edge
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      STAGING_API_DOMAIN: ${STAGING_API_DOMAIN:?STAGING_API_DOMAIN must be set}
+    volumes:
+      - ./deploy/staging/Caddyfile:/etc/caddy/Caddyfile:ro
+      - esisama_caddy_data:/data
+      - esisama_caddy_config:/config
+
+volumes:
+  esisama_staging_pgdata:
+  esisama_caddy_data:
+  esisama_caddy_config:

@@ -1,0 +1,13 @@
+# Esisama Technical Staging Reverse Proxy (TLS termination + security headers)
+{$STAGING_API_DOMAIN} {
+	encode gzip zstd
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	reverse_proxy api:8000
+}

@@ -3,9 +3,19 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 _DEV_INSECURE_JWT_SECRET = "dev-insecure-jwt-secret-change-in-production"  # noqa: S105
 _DEV_INSECURE_MOMO_SECRET = "dev-momo-webhook-secret"  # noqa: S105
+_DEV_INSECURE_DB_PASSWORDS = frozenset(
+    {
+        "esisama_dev_password",
+        "esisama_app_dev",
+        "esisama_ci_password",
+        "password",
+        "postgres",
+    }
+)
 
 
 class Settings(BaseSettings):
@@ -63,15 +73,74 @@ class Settings(BaseSettings):
     rate_limit_webhook_window_seconds: int = Field(default=60, ge=1)
 
     @model_validator(mode="after")
-    def validate_production_security(self) -> "Settings":
-        """Fail closed if production runs with development defaults or missing keys."""
-        if self.app_env == "production":
-            if self.jwt_secret_key == _DEV_INSECURE_JWT_SECRET or len(self.jwt_secret_key) < 32:
-                raise ValueError("JWT_SECRET_KEY must be >= 32 chars and non-default in production")
+    def validate_deployment_security(self) -> "Settings":
+        """Fail closed if staging or production runs with development defaults or missing keys."""
+        if self.app_env in ("staging", "production"):
+            if (
+                self.jwt_secret_key == _DEV_INSECURE_JWT_SECRET
+                or len(self.jwt_secret_key.strip()) < 32
+            ):
+                raise ValueError(
+                    "JWT_SECRET_KEY must be >= 32 chars and non-default in staging/production"
+                )
             if not self.entitlement_ed25519_private_key_pem.strip():
-                raise ValueError("ENTITLEMENT_ED25519_PRIVATE_KEY_PEM is required in production")
-            if self.momo_webhook_secret == _DEV_INSECURE_MOMO_SECRET:
-                raise ValueError("MOMO_WEBHOOK_SECRET must be changed in production")
+                raise ValueError(
+                    "ENTITLEMENT_ED25519_PRIVATE_KEY_PEM is required in staging/production"
+                )
+
+            db_url = make_url(self.database_url)
+            if not db_url.drivername.startswith("postgresql"):
+                raise ValueError("DATABASE_URL must use a postgresql driver in staging/production")
+            db_password = db_url.password or ""
+            if db_password in _DEV_INSECURE_DB_PASSWORDS or len(db_password) < 12:
+                raise ValueError(
+                    "DATABASE_URL password must be >= 12 chars and non-default "
+                    "in staging/production"
+                )
+
+            if self.app_env == "production" and self.momo_provider == "simulator":
+                raise ValueError("MOMO_PROVIDER=simulator is not allowed in production")
+
+            if self.momo_provider == "simulator":
+                if (
+                    self.momo_webhook_secret == _DEV_INSECURE_MOMO_SECRET
+                    or len(self.momo_webhook_secret.strip()) < 16
+                ):
+                    raise ValueError(
+                        "MOMO_WEBHOOK_SECRET must be >= 16 chars and non-default in staging"
+                    )
+            elif self.momo_provider == "hubtel":
+                hubtel_secret = self.hubtel_webhook_secret.strip()
+                if (
+                    not hubtel_secret
+                    or hubtel_secret == _DEV_INSECURE_MOMO_SECRET
+                    or len(hubtel_secret) < 16
+                ):
+                    raise ValueError(
+                        "HUBTEL_WEBHOOK_SECRET must be >= 16 chars and non-default "
+                        "for hubtel provider"
+                    )
+            elif self.momo_provider == "paystack":
+                paystack_secret = self.paystack_webhook_secret.strip()
+                if (
+                    not paystack_secret
+                    or paystack_secret == _DEV_INSECURE_MOMO_SECRET
+                    or len(paystack_secret) < 16
+                ):
+                    raise ValueError(
+                        "PAYSTACK_WEBHOOK_SECRET must be >= 16 chars and non-default "
+                        "for paystack provider"
+                    )
+
+            if self.gra_evat_mode in ("sandbox", "production"):
+                if not self.gra_evat_base_url.strip().startswith("https://"):
+                    raise ValueError(
+                        "GRA_EVAT_BASE_URL must start with https:// in sandbox/production"
+                    )
+                if not self.gra_evat_api_key.strip():
+                    raise ValueError(
+                        "GRA_EVAT_API_KEY is required when GRA_EVAT_MODE is sandbox/production"
+                    )
         return self
 
 

@@ -4,7 +4,7 @@ Esisama is an independent, multi-tenant, offline-first retail management and poi
 
 ## Architecture Overview
 
-- **Backend (`apps/api`)**: Python + FastAPI modular monolith, SQLAlchemy 2.x, Alembic migrations, PostgreSQL 16 with Row-Level Security (RLS), self-contained Argon2id + JWT + rotating refresh-token auth, Ed25519-signed offline entitlements, pluggable Mobile Money providers, and configurable GRA E-VAT sandbox/mock fiscalisation.
+- **Backend (`apps/api`)**: Python + FastAPI modular monolith, SQLAlchemy 2.x, Alembic migrations, PostgreSQL 18 with Row-Level Security (RLS), self-contained Argon2id + JWT + rotating refresh-token auth, Ed25519-signed offline entitlements, pluggable Mobile Money providers, and configurable GRA E-VAT sandbox/mock fiscalisation.
 - **Desktop POS (`apps/desktop`)**: Electron + TypeScript + local SQLite WAL persistence + durable outbox worker + ESC/POS thermal printing + barcode scanner support + monotonic clock tamper guard.
 - **Web Admin (`apps/web`)**: Vue 3 (Composition API) + TypeScript + Tailwind CSS + Pinia + TanStack Query.
 - **Shared Packages (`packages/*`)**:
@@ -19,7 +19,7 @@ Esisama is an independent, multi-tenant, offline-first retail management and poi
 - **Node.js** `>= 22.0.0` (built-in `node:sqlite`)
 - **pnpm** `>= 9.0.0`
 - **Python** `>= 3.12` (native Windows default tested on **Python 3.13.14**)
-- **PostgreSQL 18** (local Windows PostgreSQL on `127.0.0.1:5432`, or optional Docker Compose PostgreSQL 16 on port `5433`)
+- **PostgreSQL 18** (standardized across local Windows PostgreSQL on `127.0.0.1:5432`, optional Docker Compose on port `5433`, technical staging, and CI)
 - **Docker & Docker Compose** (optional containerized runtime)
 
 ## Quick Start
@@ -84,23 +84,40 @@ $env:DATABASE_URL = "postgresql+psycopg://esisama:esisama_dev_password@127.0.0.1
 .\.venv\Scripts\pytest.exe -v
 ```
 
-### 3. Optional Containerized Setup (Docker Compose, `POSTGRES_PORT=5433`)
+### 3. Optional Containerized Setup (Docker Compose, PostgreSQL 18 on `POSTGRES_PORT=5433`)
 
-`docker-compose.yml` maps PostgreSQL 16 to host port `${POSTGRES_PORT:-5433}:5432` so it never clashes with local Windows PostgreSQL 18 on `5432` (internal container communication on `postgres:5432` is unchanged):
+`docker-compose.yml` maps PostgreSQL 18 to host port `${POSTGRES_PORT:-5433}:5432` so it never clashes with local Windows PostgreSQL 18 on `5432` (internal container communication on `postgres:5432` is unchanged). Migrations run via an explicit one-shot `migrate` service rather than API startup:
 
 ```powershell
-# Start PostgreSQL 16 (host port 5433) and FastAPI API (with healthchecks)
-docker compose up -d --build
+# Start PostgreSQL 18 (host port 5433), run migrations, then start FastAPI
+docker compose up -d postgres
+docker compose --profile ops run --rm migrate
+docker compose up -d --build api
 
-# Run Alembic migrations and Pytest inside the container
-docker compose exec api alembic upgrade head
+# Run Pytest inside the container
 docker compose exec api pytest
 ```
 
-To start only containerized PostgreSQL 16:
+To start only containerized PostgreSQL 18:
 
 ```powershell
 docker compose up -d postgres
+```
+
+### 4. Technical Staging Deployment (Hardened PostgreSQL 18 + TLS)
+
+Use `docker-compose.staging.yml` for isolated technical staging. It requires explicit secrets (`${VAR:?}`), keeps PostgreSQL 18 on an internal-only Docker network (`esisama_private`), provisions the least-privilege `esisama_app` (`NOBYPASSRLS`) role via `deploy/staging/postgres/01-init-app-role.sh`, separates Alembic migrations into `--profile ops`, and serves the API behind Caddy TLS (`deploy/staging/Caddyfile`):
+
+```powershell
+# 1. Copy deploy/staging/.env.staging.example to .env.staging (outside git) and fill unique secrets
+# 2. Initialize PostgreSQL 18 (creates esisama_app role automatically on first boot)
+docker compose -f docker-compose.staging.yml --env-file .env.staging up -d postgres
+
+# 3. Run schema migrations using the schema-owner role before booting API replicas
+docker compose -f docker-compose.staging.yml --env-file .env.staging --profile ops run --rm migrate
+
+# 4. Boot API (connects as least-privilege esisama_app) and TLS proxy
+docker compose -f docker-compose.staging.yml --env-file .env.staging up -d --build api proxy
 ```
 
 ## Documentation Index

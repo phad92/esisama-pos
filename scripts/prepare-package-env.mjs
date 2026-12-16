@@ -1,78 +1,187 @@
-// Copies the WooPOS runtime .env into the packaged app resources so the installed
-// desktop app reads its configuration automatically (no manual copying on the till).
+// Generates a deterministic, secret-free apps/desktop/release-config/app.env
+// bundled as resources/app.env during Electron packaging.
 //
-// Source lookup order (first found wins):
-//   1. WOOPOS_PACKAGE_ENV_FILE (explicit path, e.g. a per-store production config)
-//   2. apps/desktop/.env
-//   3. <repo root>/.env
-//
-// Output: apps/desktop/release-config/app.env -> bundled as resources/app.env
+// Modes:
+//   - Default: reads source env from ESISAMA_PACKAGE_ENV_FILE, apps/desktop/.env, or <repo>/.env
+//   - --ci-defaults: generates non-secret development defaults without requiring a .env file
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const desktopDir = path.join(root, 'apps', 'desktop');
+export const ALLOWLISTED_KEYS = Object.freeze([
+  'ESISAMA_ENV',
+  'ESISAMA_UI_PORT',
+  'ESISAMA_API_URL',
+  'ESISAMA_TERMINAL_ID',
+  'ESISAMA_GRA_MODE',
+  'ESISAMA_GRA_URL',
+  'ESISAMA_PRINTER_NAME',
+  'ESISAMA_SHOP_NAME',
+  'ESISAMA_SHOP_TIN',
+  'ESISAMA_ENTITLEMENT_PUBLIC_KEY_PEM',
+]);
 
-const candidates = [
-  process.env.WOOPOS_PACKAGE_ENV_FILE,
-  path.join(desktopDir, '.env'),
-  path.join(root, '.env'),
-].filter(Boolean);
+const ALLOWLIST_SET = new Set(ALLOWLISTED_KEYS);
+const FORBIDDEN_SECRET_PATTERN =
+  /(?:^|_)(SECRET|PRIVATE_KEY|PASSWORD|API_KEY|TOKEN|DATABASE_URL|GRA_KEY)(?:$|_)/i;
 
-const source = candidates.find((p) => fs.existsSync(p));
-if (!source) {
-  console.error(
-    'Packaging aborted: no .env found to bundle. Create apps/desktop/.env or <repo>/.env ' +
-      '(see .env.example), or set WOOPOS_PACKAGE_ENV_FILE.',
-  );
-  process.exit(1);
-}
+export const CI_DEFAULT_VALUES = Object.freeze({
+  ESISAMA_ENV: 'development',
+  ESISAMA_UI_PORT: '4173',
+  ESISAMA_GRA_MODE: 'mock',
+  ESISAMA_SHOP_NAME: 'Esisama POS CI Check',
+});
 
-const raw = fs.readFileSync(source, 'utf8');
-const values = {};
-for (const rawLine of raw.split(/\r?\n/)) {
-  const line = rawLine.trim();
-  if (!line || line.startsWith('#')) continue;
-  const eq = line.indexOf('=');
-  if (eq <= 0) continue;
-  let val = line.slice(eq + 1).trim();
-  if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-    val = val.slice(1, -1);
-  } else {
-    val = val.replace(/\s+#.*$/, '').trim();
+export function parseEnvText(raw) {
+  const values = {};
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    let val = line.slice(eq + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    } else {
+      val = val.replace(/\s+#.*$/, '').trim();
+    }
+    if (key) values[key] = val;
   }
-  values[line.slice(0, eq).trim()] = val;
+  return values;
 }
 
-const mode = values.WOOPOS_ENV;
-if (mode !== 'production' && mode !== 'development') {
-  console.error(`Packaging aborted: ${source} must set WOOPOS_ENV=production or WOOPOS_ENV=development.`);
-  process.exit(1);
-}
-if (mode === 'production') {
-  const required = [
-    'WOOPOS_WP_URL',
-    'WOOPOS_HMAC_SECRET',
-    'WOOPOS_PRINTER_NAME',
-    'WOOPOS_SHOP_TIN',
-  ];
-  const missing = required.filter((k) => !values[k]);
-  const problems = [];
-  if (missing.length) problems.push(`missing: ${missing.join(', ')}`);
-  for (const k of ['WOOPOS_WP_URL', 'WOOPOS_GRA_URL']) {
-    if (values[k] && !values[k].startsWith('https://')) problems.push(`${k} must use https://`);
+function formatEnvValue(val) {
+  const normalized = String(val).replace(/\r?\n/g, '\\n');
+  if (/[\s#'"\\]/.test(normalized)) {
+    return `"${normalized.replace(/"/g, '\\"')}"`;
   }
-  if (problems.length) {
-    console.error(
-      `Packaging aborted: ${source} has WOOPOS_ENV=production but ${problems.join('; ')}.\n` +
-        'The installed app would refuse to start. Fix the .env, or use WOOPOS_ENV=development for testing.',
+  return normalized;
+}
+
+function assertNoForbiddenKeys(values, contextLabel) {
+  const badKeys = Object.keys(values).filter((key) => {
+    if (key === 'ESISAMA_ENTITLEMENT_PUBLIC_KEY_PEM') return false;
+    return FORBIDDEN_SECRET_PATTERN.test(key);
+  });
+  if (badKeys.length > 0) {
+    throw new Error(
+      `Packaging aborted (${contextLabel}): secret or server keys must never be bundled in app.env: ${badKeys.join(', ')}`,
     );
+  }
+}
+
+export function validateAndFilterDesktopEnv(rawValues, contextLabel = 'input') {
+  assertNoForbiddenKeys(rawValues, contextLabel);
+
+  const filtered = {};
+  for (const key of [...ALLOWLISTED_KEYS].sort()) {
+    const val = rawValues[key];
+    if (val !== undefined && String(val).trim() !== '') {
+      filtered[key] = String(val).trim();
+    }
+  }
+
+  const mode = filtered.ESISAMA_ENV;
+  if (mode !== 'production' && mode !== 'development') {
+    throw new Error(
+      `Packaging aborted (${contextLabel}): ESISAMA_ENV must be 'production' or 'development' (got '${mode ?? ''}').`,
+    );
+  }
+
+  if (mode === 'production') {
+    const required = ['ESISAMA_API_URL', 'ESISAMA_PRINTER_NAME', 'ESISAMA_SHOP_TIN'];
+    const missing = required.filter((k) => !filtered[k]);
+    const problems = [];
+    if (missing.length > 0) problems.push(`missing: ${missing.join(', ')}`);
+    if (filtered.ESISAMA_API_URL && !filtered.ESISAMA_API_URL.startsWith('https://')) {
+      problems.push('ESISAMA_API_URL must use https://');
+    }
+    if (filtered.ESISAMA_GRA_URL && !filtered.ESISAMA_GRA_URL.startsWith('https://')) {
+      problems.push('ESISAMA_GRA_URL must use https://');
+    }
+    if (problems.length > 0) {
+      throw new Error(
+        `Packaging aborted (${contextLabel}): ESISAMA_ENV=production invalid config (${problems.join('; ')}).`,
+      );
+    }
+  }
+
+  return filtered;
+}
+
+export function serializeAllowlistedEnv(filtered) {
+  const lines = [
+    '# Auto-generated by scripts/prepare-package-env.mjs (allowlisted non-secret desktop config only)',
+  ];
+  for (const key of Object.keys(filtered).sort()) {
+    if (!ALLOWLIST_SET.has(key)) continue;
+    lines.push(`${key}=${formatEnvValue(filtered[key])}`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+export function preparePackageEnv(options = {}) {
+  const rootDir =
+    options.rootDir ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const desktopDir = options.desktopDir ?? path.join(rootDir, 'apps', 'desktop');
+  const outPath = options.outPath ?? path.join(desktopDir, 'release-config', 'app.env');
+  const ciDefaults = Boolean(options.ciDefaults);
+  const env = options.env ?? process.env;
+
+  let rawValues;
+  let sourceLabel;
+
+  if (ciDefaults) {
+    rawValues = { ...CI_DEFAULT_VALUES };
+    sourceLabel = '--ci-defaults';
+  } else {
+    const candidates = [
+      env.ESISAMA_PACKAGE_ENV_FILE,
+      path.join(desktopDir, '.env'),
+      path.join(rootDir, '.env'),
+    ].filter(Boolean);
+    const source = candidates.find((p) => fs.existsSync(p));
+    if (!source) {
+      throw new Error(
+        'Packaging aborted: no .env found to bundle. Create apps/desktop/.env or <repo>/.env, set ESISAMA_PACKAGE_ENV_FILE, or pass --ci-defaults for CI dry checks.',
+      );
+    }
+    rawValues = parseEnvText(fs.readFileSync(source, 'utf8'));
+    sourceLabel = source;
+  }
+
+  const filtered = validateAndFilterDesktopEnv(rawValues, sourceLabel);
+  const serialized = serializeAllowlistedEnv(filtered);
+
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, serialized, 'utf8');
+
+  // Re-read and assert written output strictly complies with allowlist and zero secret rules
+  const written = parseEnvText(fs.readFileSync(outPath, 'utf8'));
+  assertNoForbiddenKeys(written, outPath);
+  for (const key of Object.keys(written)) {
+    if (!ALLOWLIST_SET.has(key)) {
+      throw new Error(`Packaging verification failed: non-allowlisted key "${key}" found in ${outPath}`);
+    }
+  }
+
+  return { sourceLabel, outPath, keys: Object.keys(written) };
+}
+
+const isMain =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isMain) {
+  try {
+    const ciDefaults = process.argv.includes('--ci-defaults');
+    const result = preparePackageEnv({ ciDefaults });
+    console.log(
+      `Bundled non-secret desktop config (${result.keys.join(', ')}) from ${result.sourceLabel} -> ${result.outPath}`,
+    );
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
     process.exit(1);
   }
 }
-
-const outDir = path.join(desktopDir, 'release-config');
-fs.mkdirSync(outDir, { recursive: true });
-fs.copyFileSync(source, path.join(outDir, 'app.env'));
-console.log(`Bundling runtime config from ${source} -> resources/app.env`);

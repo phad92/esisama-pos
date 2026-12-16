@@ -38,7 +38,7 @@ export const E2E_ENV = {
   schemaVersion: process.env.E2E_SCHEMA_VERSION ?? '1',
   screenshotDir:
     process.env.E2E_SCREENSHOT_DIR ??
-    path.resolve('C:\\Users\\fadlu\\.gemini\\antigravity\\brain\\18c1741b-f336-45f4-bce3-27f7df64107b'),
+    path.resolve(process.cwd(), 'test-results', 'screenshots'),
 };
 
 let lastTimestampMs = 0;

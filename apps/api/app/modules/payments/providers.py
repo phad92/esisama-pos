@@ -279,7 +279,17 @@ def get_payment_provider(provider_id: str, settings: Settings | None = None) -> 
     if provider_id == "simulator":
         return SimulatorPaymentProvider(cfg.momo_webhook_secret)
     if provider_id == "hubtel":
-        return HubtelPaymentProvider(cfg.hubtel_webhook_secret or cfg.momo_webhook_secret)
+        secret = (
+            cfg.hubtel_webhook_secret
+            if cfg.app_env in ("staging", "production")
+            else (cfg.hubtel_webhook_secret or cfg.momo_webhook_secret)
+        )
+        return HubtelPaymentProvider(secret)
     if provider_id == "paystack":
-        return PaystackPaymentProvider(cfg.paystack_webhook_secret or cfg.momo_webhook_secret)
+        secret = (
+            cfg.paystack_webhook_secret
+            if cfg.app_env in ("staging", "production")
+            else (cfg.paystack_webhook_secret or cfg.momo_webhook_secret)
+        )
+        return PaystackPaymentProvider(secret)
     raise ValueError(f"Unsupported payment provider: {provider_id}")

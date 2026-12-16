@@ -140,8 +140,8 @@ def load_entitlement_signing_keys(
             return loaded_priv, loaded_pub
         return loaded_priv, loaded_priv.public_key()
 
-    if cfg.app_env == "production":
-        raise ValueError("ENTITLEMENT_ED25519_PRIVATE_KEY_PEM is required in production")
+    if cfg.app_env in ("staging", "production"):
+        raise ValueError("ENTITLEMENT_ED25519_PRIVATE_KEY_PEM is required in staging/production")
 
     seed = hashlib.sha256(f"esisama-dev-ed25519:{cfg.jwt_secret_key}".encode()).digest()
     dev_priv = Ed25519PrivateKey.from_private_bytes(seed)
