@@ -107,14 +107,6 @@ def get_alembic_config() -> Config:
     return cfg
 
 
-@pytest.fixture(scope="session")
-def event_loop_policy() -> asyncio.AbstractEventLoopPolicy:
-    """Use SelectorEventLoop on Windows for async psycopg v3 compatibility."""
-    if sys.platform == "win32":
-        return asyncio.WindowsSelectorEventLoopPolicy()
-    return asyncio.DefaultEventLoopPolicy()
-
-
 @pytest.fixture(scope="session", autouse=True)
 def run_alembic_migrations() -> None:
     os.environ.setdefault("APP_ENV", "test")
