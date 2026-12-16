@@ -10,7 +10,7 @@ services:
     ports:
       - "${POSTGRES_PORT:-5433}:5432"
     volumes:
-      - esisama_pgdata:/var/lib/postgresql/data
+      - esisama_pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-esisama} -d ${POSTGRES_DB:-esisama}"]
       interval: 5s
