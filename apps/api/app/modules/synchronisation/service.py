@@ -14,6 +14,7 @@ from app.modules.access.dependencies import (
 )
 from app.modules.access.models import TenantMembership
 from app.modules.audit.service import record_audit_event
+from app.modules.branches.models import Terminal
 from app.modules.cash_management.service import (
     close_shift,
     open_shift,
@@ -29,6 +30,7 @@ from app.modules.sales.service import create_return, create_sale, void_sale
 from app.modules.subscriptions.service import issue_entitlement_snapshot_dict
 from app.modules.synchronisation.models import (
     IdempotencyRecord,
+    SyncCursor,
     SyncDevice,
     SyncOperation,
     SyncQuarantine,
@@ -67,6 +69,110 @@ def evaluate_client_compatibility(client_version: str, min_supported: str, lates
     if c < lat:
         return "UPGRADE_RECOMMENDED"
     return "SUPPORTED"
+
+
+async def record_sync_device_evidence(
+    session: AsyncSession,
+    *,
+    terminal: TerminalPrincipal,
+    now: datetime,
+    sync_status: str = "ok",
+    bootstrap_completed: bool = False,
+    catalogue_synced: bool = False,
+    cashier_synced: bool = False,
+) -> SyncDevice:
+    """Upsert SyncDevice evidence timestamps and update Terminal.last_seen_at."""
+    dev = (
+        await session.execute(
+            select(SyncDevice).where(
+                SyncDevice.tenant_id == terminal.tenant_id,
+                SyncDevice.terminal_id == terminal.terminal_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if dev is None:
+        dev = SyncDevice(
+            tenant_id=terminal.tenant_id,
+            terminal_id=terminal.terminal_id,
+            client_version=terminal.client_version,
+            schema_version=terminal.schema_version,
+            last_sync_at=now,
+            last_seen_at=now,
+            last_sync_status=sync_status,
+            last_successful_bootstrap_at=now if bootstrap_completed else None,
+            last_catalogue_sync_at=now if catalogue_synced else None,
+            last_cashier_sync_at=now if cashier_synced else None,
+        )
+        session.add(dev)
+    else:
+        dev.client_version = terminal.client_version
+        dev.schema_version = terminal.schema_version
+        dev.last_sync_at = now
+        dev.last_seen_at = now
+        dev.last_sync_status = sync_status
+        if bootstrap_completed:
+            dev.last_successful_bootstrap_at = now
+        if catalogue_synced:
+            dev.last_catalogue_sync_at = now
+        if cashier_synced:
+            dev.last_cashier_sync_at = now
+
+    term_row = (
+        await session.execute(
+            select(Terminal).where(
+                Terminal.id == terminal.terminal_id,
+                Terminal.tenant_id == terminal.tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if term_row is not None:
+        term_row.last_seen_at = now
+
+    return dev
+
+
+async def acknowledge_sync_cursor(
+    session: AsyncSession,
+    *,
+    terminal: TerminalPrincipal,
+    stream_key: str,
+    cursor: str,
+) -> None:
+    """Persist terminal SyncCursor acknowledgment and refresh SyncDevice liveness."""
+    now = utc_now()
+    row = (
+        await session.execute(
+            select(SyncCursor).where(
+                SyncCursor.tenant_id == terminal.tenant_id,
+                SyncCursor.terminal_id == terminal.terminal_id,
+                SyncCursor.stream == stream_key,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        session.add(
+            SyncCursor(
+                tenant_id=terminal.tenant_id,
+                terminal_id=terminal.terminal_id,
+                stream=stream_key,
+                last_cursor=cursor,
+                last_sync_at=now,
+            )
+        )
+    else:
+        row.last_cursor = cursor
+        row.last_sync_at = now
+
+    await record_sync_device_evidence(
+        session,
+        terminal=terminal,
+        now=now,
+        sync_status="ok",
+        bootstrap_completed=(stream_key == "bootstrap"),
+        catalogue_synced=(stream_key in ("bootstrap", "changes")),
+        cashier_synced=(stream_key in ("bootstrap", "changes")),
+    )
+    await session.flush()
 
 
 async def build_bootstrap_payload(
@@ -137,29 +243,16 @@ async def build_bootstrap_payload(
         session, tenant_id=terminal.tenant_id, terminal_id=terminal.terminal_id
     )
 
-    # Record sync device & session
-    dev = (
-        await session.execute(
-            select(SyncDevice).where(
-                SyncDevice.tenant_id == terminal.tenant_id,
-                SyncDevice.terminal_id == terminal.terminal_id,
-            )
-        )
-    ).scalar_one_or_none()
-    if dev is None:
-        session.add(
-            SyncDevice(
-                tenant_id=terminal.tenant_id,
-                terminal_id=terminal.terminal_id,
-                client_version=terminal.client_version,
-                schema_version=terminal.schema_version,
-                last_sync_at=now,
-            )
-        )
-    else:
-        dev.client_version = terminal.client_version
-        dev.schema_version = terminal.schema_version
-        dev.last_sync_at = now
+    # Record sync device evidence & session
+    await record_sync_device_evidence(
+        session,
+        terminal=terminal,
+        now=now,
+        sync_status="ok",
+        bootstrap_completed=True,
+        catalogue_synced=True,
+        cashier_synced=True,
+    )
     session.add(
         SyncSession(
             tenant_id=terminal.tenant_id,
@@ -295,6 +388,17 @@ async def build_changes_payload(
     entitlement_snapshot = await issue_entitlement_snapshot_dict(
         session, tenant_id=terminal.tenant_id, terminal_id=terminal.terminal_id
     )
+
+    await record_sync_device_evidence(
+        session,
+        terminal=terminal,
+        now=now,
+        sync_status="ok",
+        bootstrap_completed=False,
+        catalogue_synced=True,
+        cashier_synced=True,
+    )
+    await session.flush()
 
     next_cat_version = max((int(str(v["version"])) for v in variants), default=min_cat_version)
     return {

@@ -1478,7 +1478,8 @@ function formatCountdown(secs: number): string {
                 { label: 'Business profile completed', ok: onboarding.readiness.business_ready },
                 { label: 'Currency & Ghana Act 1151 tax configured', ok: onboarding.readiness.operations_ready },
                 { label: `Active branch (${onboarding.readiness.counts.branches})`, ok: onboarding.readiness.branch_ready },
-                { label: `Terminal paired (${onboarding.readiness.counts.paired_terminals}/${onboarding.readiness.counts.terminals})`, ok: onboarding.readiness.terminal_ready },
+                { label: `Terminal paired (${onboarding.readiness.counts.paired_terminals}/${onboarding.readiness.counts.terminals})`, ok: onboarding.readiness.terminal_paired },
+                { label: `Terminal synced store data & staff (${onboarding.readiness.counts.synced_terminals}/${onboarding.readiness.counts.terminals})`, ok: onboarding.readiness.terminal_synced },
                 { label: `Staff with POS PIN (${onboarding.readiness.counts.staff_with_pin})`, ok: onboarding.readiness.team_ready },
                 { label: `Active products (${onboarding.readiness.counts.products})`, ok: onboarding.readiness.products_ready },
                 { label: onboarding.inventory_tracking_enabled ? `Opening stock recorded (${onboarding.readiness.counts.stock_movements})` : 'Inventory tracking opted out', ok: onboarding.readiness.stock_ready },
@@ -1496,7 +1497,7 @@ function formatCountdown(secs: number): string {
             v-if="onboarding && !onboarding.readiness.ready_to_sell"
             class="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200"
           >
-            Complete all highlighted requirements above (including pairing a POS terminal) to unlock Go Live.
+            Complete all highlighted requirements above (including pairing and syncing a POS terminal) to unlock Go Live.
           </div>
 
           <div class="flex justify-end pt-2">

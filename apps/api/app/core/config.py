@@ -1,5 +1,6 @@
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlparse
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -75,8 +76,24 @@ class Settings(BaseSettings):
     rate_limit_webhook_window_seconds: int = Field(default=60, ge=1)
 
     platform_admin_api_key: str = ""
+    platform_admin_api_key_previous: str = ""
     onboarding_trial_days: int = Field(default=14, ge=1, le=90)
+    onboarding_terminal_sync_max_age_hours: int = Field(default=24, ge=1, le=720)
     app_web_base_url: str = "http://127.0.0.1:5173"
+
+    email_provider: Literal["memory", "smtp", "resend", "postmark"] = "memory"
+    email_from_address: str = "no-reply@esisama.local"
+    email_from_name: str = "Esisama POS"
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_use_tls: bool = True
+    smtp_use_ssl: bool = False
+    email_api_key: str = ""
+    email_api_base_url: str = ""
+    email_outbox_poll_interval_seconds: float = Field(default=5.0, ge=0.1, le=300.0)
+    email_outbox_worker_enabled: bool = True
 
     @model_validator(mode="after")
     def validate_deployment_security(self) -> "Settings":
@@ -153,6 +170,75 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "PLATFORM_ADMIN_API_KEY must be >= 32 chars when configured "
                     "in staging/production"
+                )
+            platform_prev_key = self.platform_admin_api_key_previous.strip()
+            if platform_prev_key and len(platform_prev_key) < 32:
+                raise ValueError(
+                    "PLATFORM_ADMIN_API_KEY_PREVIOUS must be >= 32 chars when configured "
+                    "in staging/production"
+                )
+
+            if self.email_provider == "memory":
+                raise ValueError("EMAIL_PROVIDER=memory is not allowed in staging/production")
+
+            email_from = self.email_from_address.strip()
+            if not email_from or "@" not in email_from or email_from.lower().endswith(".local"):
+                raise ValueError(
+                    "EMAIL_FROM_ADDRESS must be a valid non-.local email address "
+                    "in staging/production"
+                )
+
+            if self.email_provider == "smtp":
+                if not self.smtp_host.strip():
+                    raise ValueError(
+                        "SMTP_HOST is required when EMAIL_PROVIDER=smtp in staging/production"
+                    )
+                if self.smtp_use_tls and self.smtp_use_ssl:
+                    raise ValueError("SMTP_USE_TLS and SMTP_USE_SSL cannot both be enabled")
+                if bool(self.smtp_username.strip()) != bool(self.smtp_password.strip()):
+                    raise ValueError(
+                        "SMTP_USERNAME and SMTP_PASSWORD must both be set when SMTP auth is used"
+                    )
+                if self.app_env == "production" and (
+                    not self.smtp_username.strip() or not self.smtp_password.strip()
+                ):
+                    raise ValueError(
+                        "SMTP_USERNAME and SMTP_PASSWORD are required when EMAIL_PROVIDER=smtp "
+                        "in production"
+                    )
+            elif self.email_provider in ("resend", "postmark"):
+                if not self.email_api_key.strip():
+                    raise ValueError(
+                        "EMAIL_API_KEY is required when EMAIL_PROVIDER is resend/postmark"
+                    )
+                api_base = self.email_api_base_url.strip()
+                if api_base:
+                    parsed_api = urlparse(api_base)
+                    api_host = (parsed_api.hostname or "").lower()
+                    if (
+                        not api_base.startswith("https://")
+                        or not api_host
+                        or api_host in ("localhost", "127.0.0.1")
+                        or api_host.endswith(".local")
+                    ):
+                        raise ValueError(
+                            "EMAIL_API_BASE_URL must start with https:// and must not use "
+                            ".local, localhost, or 127.0.0.1 in staging/production"
+                        )
+
+            web_url = self.app_web_base_url.strip()
+            parsed_web = urlparse(web_url)
+            web_host = (parsed_web.hostname or "").lower()
+            if (
+                not web_url.startswith("https://")
+                or not web_host
+                or web_host in ("localhost", "127.0.0.1")
+                or web_host.endswith(".local")
+                or ".local" in web_url.lower()
+            ):
+                raise ValueError(
+                    "APP_WEB_BASE_URL must start with https:// and must not contain "
+                    ".local, localhost, or 127.0.0.1 in staging/production"
                 )
         return self
 

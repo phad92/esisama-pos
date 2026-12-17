@@ -248,6 +248,10 @@ jobs:
           MOMO_WEBHOOK_SECRET: ci-staging-momo-webhook-secret
           CORS_ORIGINS: '["https://staging-admin.esisama.example.com"]'
           STAGING_API_DOMAIN: staging-api.esisama.example.com
+          APP_WEB_BASE_URL: https://staging-admin.esisama.example.com
+          EMAIL_PROVIDER: smtp
+          SMTP_HOST: smtp.example.com
+          EMAIL_FROM_ADDRESS: no-reply@esisama.example.com
         run: docker compose -f docker-compose.staging.yml config -q
 
       - name: Build API Docker image

@@ -1,5 +1,5 @@
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from app.core.time import utc_now
@@ -161,7 +161,7 @@ async def test_trial_expiry_strict_no_bonus_and_optional_inventory_readiness(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:
     """
-    Verify P0-D strict trial & entitlement rules:
+    Verify strict trial & entitlement rules and optional inventory opt-out:
     - Trial active allows online writes & snapshot `trialing` capped to period end.
     - Expired trial fails online writes with `TRIAL_EXPIRED` (no +7d online grace).
     - `inventory_tracking_enabled = False` satisfies `stock_ready` without stock.
@@ -174,6 +174,7 @@ async def test_trial_expiry_strict_no_bonus_and_optional_inventory_readiness(
                 "owner_full_name": "Trial Owner",
                 "owner_email": "trial@policy.gh",
                 "password": "StrongPassword!2026",
+                "owner_phone": "+233240998877",
                 "business_type": "services",
             },
         )
@@ -185,7 +186,13 @@ async def test_trial_expiry_strict_no_bonus_and_optional_inventory_readiness(
     hdrs = {"Authorization": f"Bearer {vdata['access_token']}"}
     tenant_id = uuid.UUID(reg["tenant_id"])
 
-    # Create branch, register, terminal, pair, staff PIN, and product
+    await client.patch(
+        "/onboarding/state",
+        headers=hdrs,
+        json={"completed_steps": ["business_profile", "operations_tax"]},
+    )
+
+    # Create branch, register, terminal, pair, bootstrap sync, staff PIN, and product
     br = (
         await client.post("/branches", headers=hdrs, json={"code": "TR01", "name": "Main"})
     ).json()["data"]
@@ -232,6 +239,8 @@ async def test_trial_expiry_strict_no_bonus_and_optional_inventory_readiness(
             "track_inventory": False,
         },
     )
+    boot_resp = await client.get("/sync/bootstrap", headers=term_hdrs)
+    assert boot_resp.status_code == 200
 
     # With inventory_tracking_enabled=True and 0 stock movements -> stock_ready is False
     st1 = (await client.get("/onboarding/state", headers=hdrs)).json()["data"]
@@ -261,7 +270,7 @@ async def test_trial_expiry_strict_no_bonus_and_optional_inventory_readiness(
     sub = (
         await db_session.execute(select(Subscription).where(Subscription.tenant_id == tenant_id))
     ).scalar_one()
-    sub.current_period_end = utc_now() - timedelta(minutes=1)
+    sub.current_period_end = utc_now() - timedelta(seconds=1)
     sub.grace_until = utc_now() + timedelta(days=7)  # Must NOT extend a trial online!
     await db_session.commit()
 
@@ -275,3 +284,147 @@ async def test_trial_expiry_strict_no_bonus_and_optional_inventory_readiness(
 
     snap_exp = (await client.get("/entitlements/snapshot", headers=term_hdrs)).json()["data"]
     assert snap_exp["payload"]["subscription_status"] == "expired"
+
+
+@pytest.mark.asyncio
+async def test_trial_day_1_10_14_and_7_day_offline_entitlement_boundaries(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """
+    Verify exact Day 1, Day 10, Day 14+1s trial boundaries and 7-day (168h) offline grace cap.
+    """
+    reg = (
+        await client.post(
+            "/onboarding/register",
+            json={
+                "business_name": "Boundary Trial Shop",
+                "owner_full_name": "Boundary Owner",
+                "owner_email": "boundary@trial.gh",
+                "password": "StrongPassword!2026",
+                "owner_phone": "+233240776655",
+                "business_type": "grocery",
+            },
+        )
+    ).json()["data"]
+    ver = (
+        await client.post("/onboarding/verify-email", json={"token": reg["dev_verification_token"]})
+    ).json()["data"]
+    hdrs = {"Authorization": f"Bearer {ver['access_token']}"}
+    tenant_id = uuid.UUID(reg["tenant_id"])
+
+    br = (
+        await client.post("/branches", headers=hdrs, json={"code": "BND1", "name": "Main"})
+    ).json()["data"]
+    rg = (
+        await client.post(
+            "/registers", headers=hdrs, json={"branch_id": br["id"], "code": "R1", "name": "Till 1"}
+        )
+    ).json()["data"]
+    tm = (
+        await client.post(
+            "/terminals/register",
+            headers=hdrs,
+            json={"branch_id": br["id"], "register_id": rg["id"], "terminal_code": "T1"},
+        )
+    ).json()["data"]
+    pcode = (
+        await client.post(f"/terminals/{tm['terminal_id']}/pairing-code", headers=hdrs)
+    ).json()["data"]["pairing_code"]
+    pair_res = (await client.post("/terminals/pair", json={"pairing_code": pcode})).json()["data"]
+    term_hdrs = {
+        "X-Esisama-Terminal-Id": pair_res["terminal_id"],
+        "X-Esisama-Terminal-Secret": pair_res["terminal_secret"],
+    }
+
+    await db_session.execute(
+        text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": str(tenant_id)}
+    )
+    sub = (
+        await db_session.execute(select(Subscription).where(Subscription.tenant_id == tenant_id))
+    ).scalar_one()
+
+    # Day 1 (13 days remaining): online write allowed, offline grace capped at 7 days (168h)
+    now = utc_now()
+    sub.current_period_start = now - timedelta(days=1)
+    sub.current_period_end = now + timedelta(days=13)
+    sub.grace_until = sub.current_period_end
+    await db_session.commit()
+
+    p_day1 = await client.post(
+        "/products",
+        headers=hdrs,
+        json={"name": "Day1 Item", "sku": "DAY1-01", "unit_price": "10.00"},
+    )
+    assert p_day1.status_code == 201
+    snap1 = (await client.get("/entitlements/snapshot", headers=term_hdrs)).json()["data"][
+        "payload"
+    ]
+    assert snap1["subscription_status"] == "trialing"
+    issued1 = datetime.fromisoformat(snap1["issued_at_utc"].replace("Z", "+00:00"))
+    grace1 = datetime.fromisoformat(snap1["grace_expires_at_utc"].replace("Z", "+00:00"))
+    assert abs((grace1 - issued1) - timedelta(hours=168)) <= timedelta(seconds=5)
+
+    # Day 10 (4 days remaining): offline grace strictly capped at trial_end (4d), NOT 7d!
+    day10_end = utc_now() + timedelta(days=4)
+    await db_session.execute(
+        text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": str(tenant_id)}
+    )
+    sub.current_period_start = day10_end - timedelta(days=14)
+    sub.current_period_end = day10_end
+    sub.grace_until = day10_end
+    await db_session.commit()
+
+    p_day10 = await client.post(
+        "/products",
+        headers=hdrs,
+        json={"name": "Day10 Item", "sku": "DAY10-01", "unit_price": "12.00"},
+    )
+    assert p_day10.status_code == 201
+    snap10 = (await client.get("/entitlements/snapshot", headers=term_hdrs)).json()["data"][
+        "payload"
+    ]
+    assert snap10["subscription_status"] == "trialing"
+    grace10 = datetime.fromisoformat(snap10["grace_expires_at_utc"].replace("Z", "+00:00"))
+    assert abs(grace10 - day10_end) <= timedelta(seconds=2)
+
+    # Day 14 + 1 second: online writes immediately fail closed with TRIAL_EXPIRED
+    await db_session.execute(
+        text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": str(tenant_id)}
+    )
+    sub.current_period_end = utc_now() - timedelta(seconds=1)
+    sub.grace_until = utc_now() + timedelta(days=7)
+    await db_session.commit()
+
+    p_day14_exp = await client.post(
+        "/products",
+        headers=hdrs,
+        json={"name": "Day14 Expired Item", "sku": "DAY14-EXP", "unit_price": "15.00"},
+    )
+    assert p_day14_exp.status_code == 403
+    assert p_day14_exp.json()["error"]["code"] == "TRIAL_EXPIRED"
+
+    snap14 = (await client.get("/entitlements/snapshot", headers=term_hdrs)).json()["data"][
+        "payload"
+    ]
+    assert snap14["subscription_status"] == "expired"
+    issued14 = datetime.fromisoformat(snap14["issued_at_utc"].replace("Z", "+00:00"))
+    grace14 = datetime.fromisoformat(snap14["grace_expires_at_utc"].replace("Z", "+00:00"))
+    assert grace14 <= issued14 + timedelta(seconds=1)
+
+    # Active paid subscription with 30 days left caps offline entitlement window at 168h
+    await db_session.execute(
+        text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": str(tenant_id)}
+    )
+    sub.status = "active"
+    sub.current_period_start = utc_now()
+    sub.current_period_end = utc_now() + timedelta(days=30)
+    sub.grace_until = sub.current_period_end + timedelta(days=7)
+    await db_session.commit()
+
+    snap_paid = (await client.get("/entitlements/snapshot", headers=term_hdrs)).json()["data"][
+        "payload"
+    ]
+    assert snap_paid["subscription_status"] == "active"
+    issued_paid = datetime.fromisoformat(snap_paid["issued_at_utc"].replace("Z", "+00:00"))
+    grace_paid = datetime.fromisoformat(snap_paid["grace_expires_at_utc"].replace("Z", "+00:00"))
+    assert abs((grace_paid - issued_paid) - timedelta(hours=168)) <= timedelta(seconds=5)

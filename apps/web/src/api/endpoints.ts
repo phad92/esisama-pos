@@ -24,9 +24,11 @@ import type {
   OnboardingStateDto,
   PatchUserRequest,
   PaymentRecordDto,
+  PlatformAuthSessionResponse,
   PlatformCreateTenantRequest,
   PlatformCreateTenantResponse,
-  PlatformOperatorAuth,
+  PlatformLoginRequest,
+  PlatformOperatorDto,
   PlatformTenantDetailDto,
   PlatformTenantSummaryDto,
   PriceListDto,
@@ -361,32 +363,48 @@ export const catalogueImportApi = {
     apiClient.requestText(`/catalogue/import/batches/${encodeURIComponent(batchId)}/errors.csv`),
 };
 
-function platformHeaders(auth: PlatformOperatorAuth): Record<string, string> {
+function platformBearerHeaders(accessToken: string): Record<string, string> {
   return {
-    'X-Esisama-Platform-Key': auth.platformKey,
-    'X-Esisama-Operator-Id': auth.operatorId || 'platform-operator',
+    Authorization: `Bearer ${accessToken}`,
   };
 }
 
 export const platformApi = {
-  listTenants: (auth: PlatformOperatorAuth) =>
+  login: (payload: PlatformLoginRequest) =>
+    apiClient.request<PlatformAuthSessionResponse>('/platform/auth/login', {
+      method: 'POST',
+      body: payload,
+      skipAuth: true,
+    }),
+  logout: (accessToken: string) =>
+    apiClient.request<{ logged_out: boolean }>('/platform/auth/logout', {
+      method: 'POST',
+      skipAuth: true,
+      headers: platformBearerHeaders(accessToken),
+    }),
+  me: (accessToken: string) =>
+    apiClient.request<{ operator: PlatformOperatorDto }>('/platform/auth/me', {
+      skipAuth: true,
+      headers: platformBearerHeaders(accessToken),
+    }),
+  listTenants: (accessToken: string) =>
     apiClient.request<PlatformTenantSummaryDto[]>('/platform/tenants', {
       skipAuth: true,
-      headers: platformHeaders(auth),
+      headers: platformBearerHeaders(accessToken),
     }),
-  getTenant: (auth: PlatformOperatorAuth, tenantId: string) =>
+  getTenant: (accessToken: string, tenantId: string) =>
     apiClient.request<PlatformTenantDetailDto>(`/platform/tenants/${encodeURIComponent(tenantId)}`, {
       skipAuth: true,
-      headers: platformHeaders(auth),
+      headers: platformBearerHeaders(accessToken),
     }),
-  createTenant: (auth: PlatformOperatorAuth, payload: PlatformCreateTenantRequest) =>
+  createTenant: (accessToken: string, payload: PlatformCreateTenantRequest) =>
     apiClient.request<PlatformCreateTenantResponse>('/platform/tenants', {
       method: 'POST',
       body: payload,
       skipAuth: true,
-      headers: platformHeaders(auth),
+      headers: platformBearerHeaders(accessToken),
     }),
-  reissueActivationLink: (auth: PlatformOperatorAuth, tenantId: string) =>
+  reissueActivationLink: (accessToken: string, tenantId: string) =>
     apiClient.request<{
       tenant_id: string;
       owner_email: string;
@@ -395,33 +413,33 @@ export const platformApi = {
     }>(`/platform/tenants/${encodeURIComponent(tenantId)}/activation-link`, {
       method: 'POST',
       skipAuth: true,
-      headers: platformHeaders(auth),
+      headers: platformBearerHeaders(accessToken),
     }),
-  suspendTenant: (auth: PlatformOperatorAuth, tenantId: string) =>
+  suspendTenant: (accessToken: string, tenantId: string) =>
     apiClient.request<{ tenant_id: string; status: string; subscription_status: string | null }>(
       `/platform/tenants/${encodeURIComponent(tenantId)}/suspend`,
       {
         method: 'POST',
         skipAuth: true,
-        headers: platformHeaders(auth),
+        headers: platformBearerHeaders(accessToken),
       },
     ),
-  reactivateTenant: (auth: PlatformOperatorAuth, tenantId: string) =>
+  reactivateTenant: (accessToken: string, tenantId: string) =>
     apiClient.request<{ tenant_id: string; status: string; subscription_status: string | null }>(
       `/platform/tenants/${encodeURIComponent(tenantId)}/reactivate`,
       {
         method: 'POST',
         skipAuth: true,
-        headers: platformHeaders(auth),
+        headers: platformBearerHeaders(accessToken),
       },
     ),
-  revokeTerminal: (auth: PlatformOperatorAuth, tenantId: string, terminalId: string) =>
+  revokeTerminal: (accessToken: string, tenantId: string, terminalId: string) =>
     apiClient.request<{ tenant_id: string; terminal_id: string; status: string }>(
       `/platform/tenants/${encodeURIComponent(tenantId)}/terminals/${encodeURIComponent(terminalId)}/revoke`,
       {
         method: 'POST',
         skipAuth: true,
-        headers: platformHeaders(auth),
+        headers: platformBearerHeaders(accessToken),
       },
     ),
 };

@@ -2,7 +2,7 @@ import asyncio
 import os
 import sys
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 import uvicorn
 from fastapi import APIRouter, FastAPI
@@ -28,6 +28,7 @@ from app.modules.fiscalisation.router import router as fiscal_router
 from app.modules.health.router import router as health_router
 from app.modules.identity.router import router as identity_router
 from app.modules.inventory.router import router as inventory_router
+from app.modules.onboarding.email_outbox import run_email_outbox_worker
 from app.modules.onboarding.router import router as onboarding_router
 from app.modules.payments.router import router as payments_router
 from app.modules.platform.router import router as platform_router
@@ -45,8 +46,19 @@ if sys.platform == "win32":
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_logging(settings.log_level)
-    yield
-    await get_engine().dispose()
+    stop_event = asyncio.Event()
+    worker_task: asyncio.Task[None] | None = None
+    if settings.email_outbox_worker_enabled and settings.app_env != "test":
+        worker_task = asyncio.create_task(run_email_outbox_worker(stop_event))
+    try:
+        yield
+    finally:
+        if worker_task is not None:
+            stop_event.set()
+            worker_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await worker_task
+        await get_engine().dispose()
 
 
 def create_app() -> FastAPI:

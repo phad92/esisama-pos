@@ -6,7 +6,6 @@ from typing import Any
 
 from app.core.config import get_settings
 from app.core.db import bootstrap_tenant_record, set_tenant_rls
-from app.core.email import get_email_sender
 from app.core.errors import AppError, ConflictError, ForbiddenError, NotFoundError
 from app.core.security import (
     generate_opaque_token,
@@ -22,10 +21,12 @@ from app.modules.catalogue.models import PriceList, Product, TaxConfiguration
 from app.modules.identity.models import User
 from app.modules.identity.service import issue_user_session_for_tenant
 from app.modules.inventory.models import StockMovement
+from app.modules.onboarding.email_outbox import enqueue_email
 from app.modules.onboarding.models import EmailVerificationToken, OwnerActivationToken
 from app.modules.subscriptions.models import Plan, Subscription, SubscriptionEvent
+from app.modules.synchronisation.models import SyncDevice
 from app.modules.tenancy.models import Tenant, TenantSettings
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -271,8 +272,11 @@ async def provision_tenant_transactional(
         )
         session.add(act)
         action_url = f"{settings.app_web_base_url.rstrip('/')}/activate?token={raw_token}"
-        await get_email_sender().send_email(
-            to_email=norm_email,
+        await enqueue_email(
+            session,
+            tenant_id=tenant_id,
+            recipient_email=norm_email,
+            template_type="owner_activation",
             subject="Activate your Esisama POS account",
             text_body=(
                 f"Your Esisama POS workspace for {business_name.strip()} is ready. "
@@ -289,8 +293,11 @@ async def provision_tenant_transactional(
         )
         session.add(ver)
         action_url = f"{settings.app_web_base_url.rstrip('/')}/verify-email?token={raw_token}"
-        await get_email_sender().send_email(
-            to_email=norm_email,
+        await enqueue_email(
+            session,
+            tenant_id=tenant_id,
+            recipient_email=norm_email,
+            template_type="email_verification",
             subject="Verify your email for Esisama POS",
             text_body=(
                 f"Welcome to Esisama POS ({business_name.strip()}). "
@@ -467,12 +474,16 @@ async def resend_verification_email(
 
     settings = get_settings()
     action_url = f"{settings.app_web_base_url.rstrip('/')}/verify-email?token={raw_token}"
-    await get_email_sender().send_email(
-        to_email=norm_email,
+    await enqueue_email(
+        session,
+        tenant_id=tenant_id,
+        recipient_email=norm_email,
+        template_type="email_verification",
         subject="Verify your email for Esisama POS",
         text_body=f"Verify your email to begin Esisama POS setup: {action_url}",
         action_url=action_url,
     )
+    await session.flush()
     return {
         "sent": True,
         "dev_verification_token": raw_token
@@ -618,17 +629,27 @@ async def compute_onboarding_state(
             )
         ).scalar_one()
     )
-    paired_active_terminals = int(
+    paired_terminals = (
         (
             await session.execute(
-                select(func.count(Terminal.id)).where(
+                select(Terminal)
+                .join(Register, Register.id == Terminal.register_id)
+                .join(Branch, Branch.id == Terminal.branch_id)
+                .where(
                     Terminal.tenant_id == tenant_id,
                     Terminal.status == "active",
                     Terminal.paired_at.is_not(None),
+                    Register.tenant_id == tenant_id,
+                    Register.is_active.is_(True),
+                    Branch.tenant_id == tenant_id,
+                    Branch.is_active.is_(True),
                 )
             )
-        ).scalar_one()
+        )
+        .scalars()
+        .all()
     )
+    paired_active_terminals = len(paired_terminals)
     staff_with_pin_count = int(
         (
             await session.execute(
@@ -652,19 +673,89 @@ async def compute_onboarding_state(
     stock_movements_count = int(
         (
             await session.execute(
-                select(func.count(StockMovement.id)).where(StockMovement.tenant_id == tenant_id)
+                select(func.count(StockMovement.id)).where(
+                    StockMovement.tenant_id == tenant_id,
+                    StockMovement.movement_type == "RESTOCK",
+                    StockMovement.quantity_delta > Decimal("0"),
+                    or_(
+                        StockMovement.reference_type == "OPENING_STOCK",
+                        StockMovement.reference_type == "CSV_IMPORT",
+                        StockMovement.reference_type == "csv_import_batch",
+                        StockMovement.reason.ilike("%OPENING%"),
+                    ),
+                )
             )
         ).scalar_one()
     )
 
+    settings = get_settings()
+    now = utc_now()
+    sync_cutoff = now - timedelta(hours=settings.onboarding_terminal_sync_max_age_hours)
+    paired_ids = [tm.id for tm in paired_terminals]
+    synced_terminals_count = 0
+    last_terminal_sync_at: datetime | None = None
+    if paired_ids:
+        sync_devices = (
+            (
+                await session.execute(
+                    select(SyncDevice).where(
+                        SyncDevice.tenant_id == tenant_id,
+                        SyncDevice.terminal_id.in_(paired_ids),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for dev in sync_devices:
+            seen_utc = ensure_utc(dev.last_seen_at) if dev.last_seen_at is not None else None
+            if seen_utc is not None and (
+                last_terminal_sync_at is None or seen_utc > last_terminal_sync_at
+            ):
+                last_terminal_sync_at = seen_utc
+            if (
+                dev.last_successful_bootstrap_at is not None
+                and dev.last_catalogue_sync_at is not None
+                and dev.last_cashier_sync_at is not None
+                and dev.last_sync_status == "ok"
+                and seen_utc is not None
+                and seen_utc >= sync_cutoff
+            ):
+                synced_terminals_count += 1
+
+    completed_steps = set(t_settings.onboarding_completed_steps_json or [])
+    is_completed_status = t_settings.onboarding_status == "completed"
     inventory_enabled = bool(t_settings.inventory_tracking_enabled)
+
     business_ready = bool(
-        tenant.name.strip()
-        and (tenant.business_type or tenant.tin or tenant.contact_phone or tenant.contact_email)
+        (tenant.name or "").strip()
+        and (tenant.business_type or "").strip()
+        and ((tenant.tin or "").strip() or (tenant.contact_phone or "").strip())
+        and ("business_profile" in completed_steps or is_completed_status)
     )
-    operations_ready = bool(t_settings.default_tax_config_id is not None)
+
+    active_tax_id = None
+    if t_settings.default_tax_config_id is not None:
+        active_tax_id = (
+            await session.execute(
+                select(TaxConfiguration.id).where(
+                    TaxConfiguration.id == t_settings.default_tax_config_id,
+                    TaxConfiguration.is_active.is_(True),
+                    (TaxConfiguration.tenant_id.is_(None))
+                    | (TaxConfiguration.tenant_id == tenant_id),
+                )
+            )
+        ).scalar_one_or_none()
+    operations_ready = bool(
+        active_tax_id is not None
+        and (tenant.currency_code or "").strip()
+        and ("operations_tax" in completed_steps or is_completed_status)
+    )
+
     branch_ready = active_branches >= 1
-    terminal_ready = active_registers >= 1 and paired_active_terminals >= 1
+    terminal_paired = paired_active_terminals >= 1
+    terminal_synced = synced_terminals_count >= 1
+    terminal_ready = terminal_paired and terminal_synced
     team_ready = staff_with_pin_count >= 1
     products_ready = active_products >= 1
     stock_ready = (not inventory_enabled) or (stock_movements_count >= 1)
@@ -674,11 +765,16 @@ async def compute_onboarding_state(
         "operations_ready": operations_ready,
         "branch_ready": branch_ready,
         "terminal_created": active_registers >= 1 and total_active_terminals >= 1,
+        "terminal_paired": terminal_paired,
+        "terminal_synced": terminal_synced,
         "terminal_ready": terminal_ready,
         "team_ready": team_ready,
         "products_ready": products_ready,
         "stock_ready": stock_ready,
         "inventory_tracking_enabled": inventory_enabled,
+        "last_terminal_sync_at_utc": (
+            to_utc_iso(last_terminal_sync_at) if last_terminal_sync_at else None
+        ),
         "ready_to_sell": all(
             [
                 business_ready,
@@ -695,6 +791,7 @@ async def compute_onboarding_state(
             "registers": active_registers,
             "terminals": total_active_terminals,
             "paired_terminals": paired_active_terminals,
+            "synced_terminals": synced_terminals_count,
             "staff_with_pin": staff_with_pin_count,
             "products": active_products,
             "stock_movements": stock_movements_count,

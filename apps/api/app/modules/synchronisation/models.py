@@ -23,6 +23,10 @@ class SyncDevice(Base):
     __tablename__ = "sync_devices"
     __table_args__ = (
         UniqueConstraint("tenant_id", "terminal_id", name="uq_sync_devices_terminal"),
+        CheckConstraint(
+            "last_sync_status IN ('never','ok','failed')",
+            name="ck_sync_devices_last_sync_status",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid7)
@@ -37,6 +41,17 @@ class SyncDevice(Base):
     last_sync_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )
+    last_successful_bootstrap_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_catalogue_sync_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_cashier_sync_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_sync_status: Mapped[str] = mapped_column(String(24), nullable=False, default="never")
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class SyncSession(Base):

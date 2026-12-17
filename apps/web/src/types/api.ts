@@ -611,17 +611,21 @@ export interface OnboardingReadinessDto {
   operations_ready: boolean;
   branch_ready: boolean;
   terminal_created: boolean;
+  terminal_paired: boolean;
+  terminal_synced: boolean;
   terminal_ready: boolean;
   team_ready: boolean;
   products_ready: boolean;
   stock_ready: boolean;
   inventory_tracking_enabled: boolean;
   ready_to_sell: boolean;
+  last_terminal_sync_at_utc: string | null;
   counts: {
     branches: number;
     registers: number;
     terminals: number;
     paired_terminals: number;
+    synced_terminals: number;
     staff_with_pin: number;
     products: number;
     stock_movements: number;
@@ -699,9 +703,29 @@ export interface CsvImportCommitResponse {
   };
 }
 
-export interface PlatformOperatorAuth {
-  platformKey: string;
-  operatorId: string;
+export type PlatformOperatorRole = 'super_admin' | 'onboarding_operator' | 'support_readonly';
+
+export interface PlatformOperatorDto {
+  id: string;
+  email: string;
+  full_name: string;
+  role: PlatformOperatorRole;
+  is_active: boolean;
+  last_login_at_utc: string | null;
+  created_at_utc: string;
+}
+
+export interface PlatformLoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface PlatformAuthSessionResponse {
+  access_token: string;
+  token_type: 'bearer';
+  expires_in_seconds: number;
+  expires_at_utc: string;
+  operator: PlatformOperatorDto;
 }
 
 export interface PlatformTenantSummaryDto {

@@ -34,7 +34,12 @@ from app.modules.inventory.models import (
     StockBalance,
     StockMovement,
 )
-from app.modules.onboarding.models import EmailVerificationToken, OwnerActivationToken
+from app.modules.onboarding.models import (
+    EmailDeliveryAttempt,
+    EmailOutbox,
+    EmailVerificationToken,
+    OwnerActivationToken,
+)
 from app.modules.payments.models import (
     Payment,
     PaymentAllocation,
@@ -42,6 +47,7 @@ from app.modules.payments.models import (
     PaymentReconciliation,
     WebhookDelivery,
 )
+from app.modules.platform.models import PlatformOperator, PlatformOperatorSession
 from app.modules.sales.models import (
     Refund,
     Return,
@@ -78,6 +84,8 @@ __all__ = [
     "CatalogueImportBatch",
     "Category",
     "Customer",
+    "EmailDeliveryAttempt",
+    "EmailOutbox",
     "EmailVerificationToken",
     "EntitlementSnapshot",
     "FiscalSubmission",
@@ -91,6 +99,8 @@ __all__ = [
     "PaymentReconciliation",
     "Permission",
     "Plan",
+    "PlatformOperator",
+    "PlatformOperatorSession",
     "PriceList",
     "Product",
     "ProductBarcode",

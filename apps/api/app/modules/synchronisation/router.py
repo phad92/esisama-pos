@@ -31,6 +31,7 @@ from app.modules.synchronisation.models import (
     SyncQuarantine,
 )
 from app.modules.synchronisation.service import (
+    acknowledge_sync_cursor,
     build_bootstrap_payload,
     build_changes_payload,
     evaluate_client_compatibility,
@@ -202,30 +203,13 @@ async def post_sync_ack(
     terminal: TerminalPrincipal = Depends(get_terminal_principal),
     session: AsyncSession = Depends(get_db_session),
 ) -> ApiSuccessEnvelope[dict[str, object]]:
-    now = utc_now()
     stream_key = body.stream_name or body.stream
-    row = (
-        await session.execute(
-            select(SyncCursor).where(
-                SyncCursor.tenant_id == terminal.tenant_id,
-                SyncCursor.terminal_id == terminal.terminal_id,
-                SyncCursor.stream == stream_key,
-            )
-        )
-    ).scalar_one_or_none()
-    if row is None:
-        row = SyncCursor(
-            tenant_id=terminal.tenant_id,
-            terminal_id=terminal.terminal_id,
-            stream=stream_key,
-            last_cursor=body.cursor,
-            last_sync_at=now,
-        )
-        session.add(row)
-    else:
-        row.last_cursor = body.cursor
-        row.last_sync_at = now
-    await session.flush()
+    await acknowledge_sync_cursor(
+        session,
+        terminal=terminal,
+        stream_key=stream_key,
+        cursor=body.cursor,
+    )
     return success_response({"acknowledged": True, "stream": stream_key}, request)
 
 
@@ -277,6 +261,23 @@ async def list_sync_devices(
                 "compatibility_status": compat,
                 "last_cursor": matched_cursor.last_cursor if matched_cursor else None,
                 "last_sync_at_utc": to_utc_iso(device.last_sync_at),
+                "last_sync_status": device.last_sync_status,
+                "last_successful_bootstrap_at_utc": (
+                    to_utc_iso(device.last_successful_bootstrap_at)
+                    if device.last_successful_bootstrap_at
+                    else None
+                ),
+                "last_catalogue_sync_at_utc": (
+                    to_utc_iso(device.last_catalogue_sync_at)
+                    if device.last_catalogue_sync_at
+                    else None
+                ),
+                "last_cashier_sync_at_utc": (
+                    to_utc_iso(device.last_cashier_sync_at) if device.last_cashier_sync_at else None
+                ),
+                "last_seen_at_utc": (
+                    to_utc_iso(device.last_seen_at) if device.last_seen_at else None
+                ),
                 "pending_outbox_estimate": 0,
             }
         )

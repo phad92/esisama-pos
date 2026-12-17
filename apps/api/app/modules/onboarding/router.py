@@ -35,7 +35,7 @@ class RegisterBusinessRequest(BaseModel):
     owner_email: EmailAddress
     password: str = Field(min_length=8, max_length=128)
     owner_phone: str | None = Field(default=None, max_length=32)
-    business_type: str | None = Field(default="general_retail", max_length=64)
+    business_type: str | None = Field(default=None, max_length=64)
     tin: str | None = Field(default=None, max_length=64)
     slug: str | None = Field(default=None, min_length=2, max_length=72)
     country_code: str = Field(default="GH", min_length=2, max_length=2)

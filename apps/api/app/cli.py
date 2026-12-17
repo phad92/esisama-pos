@@ -31,8 +31,12 @@ from app.modules.catalogue.models import (
 )
 from app.modules.identity.models import User
 from app.modules.inventory.service import apply_stock_movement
-from app.modules.onboarding.service import provision_tenant_transactional
+from app.modules.onboarding.email_outbox import process_email_outbox_once
+from app.modules.onboarding.service import ONBOARDING_STEP_KEYS, provision_tenant_transactional
+from app.modules.platform.models import PlatformOperator
+from app.modules.platform.service import VALID_PLATFORM_ROLES, create_platform_operator
 from app.modules.subscriptions.models import Plan, Subscription
+from app.modules.synchronisation.models import SyncDevice
 from app.modules.tenancy.models import Tenant, TenantSettings
 
 
@@ -127,6 +131,7 @@ async def seed_pilot_data(session: AsyncSession) -> dict[str, str]:
             allow_momo_supervisor_override=True,
             onboarding_status="completed",
             onboarding_current_step="ready_to_sell",
+            onboarding_completed_steps_json=list(ONBOARDING_STEP_KEYS),
             onboarding_completed_at=now,
             inventory_tracking_enabled=True,
         )
@@ -204,6 +209,7 @@ async def seed_pilot_data(session: AsyncSession) -> dict[str, str]:
             device_name="Osu Counter Desktop 01",
             status="active",
             paired_at=now,
+            last_seen_at=now,
         )
         session.add(terminal)
         await session.flush()
@@ -218,6 +224,39 @@ async def seed_pilot_data(session: AsyncSession) -> dict[str, str]:
                 status="active",
             )
         )
+    elif terminal.last_seen_at is None:
+        terminal.last_seen_at = now
+
+    sync_dev = (
+        await session.execute(
+            select(SyncDevice).where(
+                SyncDevice.tenant_id == tenant.id,
+                SyncDevice.terminal_id == terminal.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if sync_dev is None:
+        session.add(
+            SyncDevice(
+                tenant_id=tenant.id,
+                terminal_id=terminal.id,
+                client_version="1.0.0",
+                schema_version=1,
+                last_sync_at=now,
+                last_successful_bootstrap_at=now,
+                last_catalogue_sync_at=now,
+                last_cashier_sync_at=now,
+                last_sync_status="ok",
+                last_seen_at=now,
+            )
+        )
+    elif sync_dev.last_sync_status != "ok":
+        sync_dev.last_sync_at = now
+        sync_dev.last_successful_bootstrap_at = sync_dev.last_successful_bootstrap_at or now
+        sync_dev.last_catalogue_sync_at = sync_dev.last_catalogue_sync_at or now
+        sync_dev.last_cashier_sync_at = sync_dev.last_cashier_sync_at or now
+        sync_dev.last_sync_status = "ok"
+        sync_dev.last_seen_at = sync_dev.last_seen_at or now
 
     # 5. Admin User & Cashier User with PIN
     admin_email = "admin@esisama.local"
@@ -419,10 +458,29 @@ async def seed_pilot_data(session: AsyncSession) -> dict[str, str]:
                 variant_id=var.id,
                 movement_type="RESTOCK",
                 quantity_delta=qty,
-                reference_type="seed",
+                reference_type="OPENING_STOCK",
                 reference_id=tenant.id,
-                reason="Initial pilot stock",
+                reason="Initial opening pilot stock",
                 actor_id=admin_user.id,
+            )
+
+    settings = get_settings()
+    if settings.app_env in ("development", "test"):
+        ops_email = "ops@esisama.local"
+        existing_ops = (
+            await session.execute(
+                select(PlatformOperator).where(func.lower(PlatformOperator.email) == ops_email)
+            )
+        ).scalar_one_or_none()
+        if existing_ops is None:
+            session.add(
+                PlatformOperator(
+                    email=ops_email,
+                    full_name="Esisama Platform Admin",
+                    password_hash=hash_password("EsisamaOps!2026"),
+                    role="super_admin",
+                    is_active=True,
+                )
             )
 
     await session.flush()
@@ -470,6 +528,30 @@ async def _run_provision_tenant(args: argparse.Namespace) -> None:
     print(json.dumps({k: v for k, v in result.items() if k != "raw_token"}, indent=2))
 
 
+async def _run_process_email_outbox(limit: int) -> None:
+    _ = get_settings()
+    factory = get_session_factory()
+    async with factory() as session:
+        summary = await process_email_outbox_once(session, limit=limit)
+        await session.commit()
+    print(json.dumps(summary, indent=2))
+
+
+async def _run_create_platform_operator(args: argparse.Namespace) -> None:
+    _ = get_settings()
+    factory = get_session_factory()
+    async with factory() as session:
+        result = await create_platform_operator(
+            session,
+            email=args.email,
+            full_name=args.full_name,
+            password=args.password,
+            role=args.role,
+        )
+        await session.commit()
+    print(json.dumps(result, indent=2))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Esisama Backend CLI")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -486,6 +568,21 @@ def main(argv: list[str] | None = None) -> int:
     prov.add_argument("--tin", default=None)
     prov.add_argument("--slug", default=None)
 
+    outbox_cmd = sub.add_parser(
+        "process-email-outbox",
+        help="Claim and deliver due transactional email outbox batches",
+    )
+    outbox_cmd.add_argument("--limit", type=int, default=50)
+
+    op_cmd = sub.add_parser(
+        "create-platform-operator",
+        help="Create a dedicated Esisama platform operator account",
+    )
+    op_cmd.add_argument("--email", required=True)
+    op_cmd.add_argument("--full-name", required=True)
+    op_cmd.add_argument("--password", required=True)
+    op_cmd.add_argument("--role", choices=list(VALID_PLATFORM_ROLES), default="super_admin")
+
     args = parser.parse_args(argv)
     if sys.platform == "win32":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
@@ -494,6 +591,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "provision-tenant":
         asyncio.run(_run_provision_tenant(args))
+        return 0
+    if args.command == "process-email-outbox":
+        asyncio.run(_run_process_email_outbox(args.limit))
+        return 0
+    if args.command == "create-platform-operator":
+        asyncio.run(_run_create_platform_operator(args))
         return 0
     return 1
 

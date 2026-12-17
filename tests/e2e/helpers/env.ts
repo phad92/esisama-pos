@@ -34,7 +34,14 @@ export const E2E_ENV = {
     process.env.ESISAMA_MOMO_WEBHOOK_SECRET ??
     process.env.MOMO_WEBHOOK_SECRET ??
     'dev-momo-webhook-secret',
-  platformAdminApiKey: process.env.PLATFORM_ADMIN_API_KEY ?? '',
+  platformOperatorEmail:
+    process.env.ESISAMA_PLATFORM_OPERATOR_EMAIL ??
+    process.env.E2E_PLATFORM_OPERATOR_EMAIL ??
+    'ops@esisama.local',
+  platformOperatorPassword:
+    process.env.ESISAMA_PLATFORM_OPERATOR_PASSWORD ??
+    process.env.E2E_PLATFORM_OPERATOR_PASSWORD ??
+    'EsisamaOps!2026',
   clientVersion: process.env.E2E_CLIENT_VERSION ?? '1.0.0',
   schemaVersion: process.env.E2E_SCHEMA_VERSION ?? '1',
   screenshotDir:

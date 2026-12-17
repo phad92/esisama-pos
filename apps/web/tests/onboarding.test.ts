@@ -100,9 +100,39 @@ describe('Esisama Cloud Onboarding & Platform Views', () => {
     });
 
     let inventoryTracking = true;
-    let readyToSell = false;
+    let terminalPaired = false;
+    let terminalSynced = false;
     let productsCount = 0;
     let commitIdemKey: string | null = null;
+
+    const buildReadiness = () => {
+      const terminalReady = terminalPaired && terminalSynced;
+      return {
+        business_ready: true,
+        operations_ready: true,
+        branch_ready: true,
+        terminal_created: true,
+        terminal_paired: terminalPaired,
+        terminal_synced: terminalSynced,
+        terminal_ready: terminalReady,
+        team_ready: true,
+        products_ready: productsCount > 0,
+        stock_ready: !inventoryTracking,
+        inventory_tracking_enabled: inventoryTracking,
+        ready_to_sell: terminalReady && productsCount > 0 && !inventoryTracking,
+        last_terminal_sync_at_utc: terminalSynced ? '2026-12-17T10:00:00Z' : null,
+        counts: {
+          branches: 1,
+          registers: 1,
+          terminals: 1,
+          paired_terminals: terminalPaired ? 1 : 0,
+          synced_terminals: terminalSynced ? 1 : 0,
+          staff_with_pin: 1,
+          products: productsCount,
+          stock_movements: 0,
+        },
+      };
+    };
 
     apiClient.setFetchImpl(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -116,27 +146,7 @@ describe('Esisama Cloud Onboarding & Platform Views', () => {
           onboarding_completed_steps: ['business_profile'],
           onboarding_completed_at_utc: null,
           inventory_tracking_enabled: inventoryTracking,
-          readiness: {
-            business_ready: true,
-            operations_ready: true,
-            branch_ready: true,
-            terminal_created: true,
-            terminal_ready: readyToSell,
-            team_ready: true,
-            products_ready: productsCount > 0,
-            stock_ready: !inventoryTracking,
-            inventory_tracking_enabled: inventoryTracking,
-            ready_to_sell: readyToSell && productsCount > 0 && !inventoryTracking,
-            counts: {
-              branches: 1,
-              registers: 1,
-              terminals: 1,
-              paired_terminals: readyToSell ? 1 : 0,
-              staff_with_pin: 1,
-              products: productsCount,
-              stock_movements: 0,
-            },
-          },
+          readiness: buildReadiness(),
         });
       }
       if (url.endsWith('/onboarding/state') && method === 'PATCH') {
@@ -150,27 +160,7 @@ describe('Esisama Cloud Onboarding & Platform Views', () => {
           onboarding_completed_steps: ['business_profile'],
           onboarding_completed_at_utc: null,
           inventory_tracking_enabled: inventoryTracking,
-          readiness: {
-            business_ready: true,
-            operations_ready: true,
-            branch_ready: true,
-            terminal_created: true,
-            terminal_ready: readyToSell,
-            team_ready: true,
-            products_ready: productsCount > 0,
-            stock_ready: !inventoryTracking,
-            inventory_tracking_enabled: inventoryTracking,
-            ready_to_sell: readyToSell && productsCount > 0 && !inventoryTracking,
-            counts: {
-              branches: 1,
-              registers: 1,
-              terminals: 1,
-              paired_terminals: readyToSell ? 1 : 0,
-              staff_with_pin: 1,
-              products: productsCount,
-              stock_movements: 0,
-            },
-          },
+          readiness: buildReadiness(),
         });
       }
       if (url.endsWith('/tenant/settings')) {
@@ -266,26 +256,67 @@ describe('Esisama Cloud Onboarding & Platform Views', () => {
     await flushPromises();
     expect(inventoryTracking).toBe(false);
 
-    // Navigate to Step 8 and verify live recheck flips Ready to Sell enabled once terminal pairs
+    // Navigate to Step 8: paired without sync must keep Ready to Sell disabled
     await wrapper.findAll('aside button')[7]!.trigger('click');
     await flushPromises();
     expect((wrapper.find('[data-testid="complete-onboarding-btn"]').element as HTMLButtonElement).disabled).toBe(true);
 
-    readyToSell = true;
+    terminalPaired = true;
     await wrapper.find('[data-testid="recheck-readiness-btn"]').trigger('click');
     await flushPromises();
+    expect(wrapper.text()).toContain('Terminal paired (1/1)');
+    expect(wrapper.text()).toContain('Terminal synced store data & staff (0/1)');
+    expect((wrapper.find('[data-testid="complete-onboarding-btn"]').element as HTMLButtonElement).disabled).toBe(true);
+
+    // Once terminal completes bootstrap sync, Ready to Sell unlocks
+    terminalSynced = true;
+    await wrapper.find('[data-testid="recheck-readiness-btn"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('Terminal synced store data & staff (1/1)');
     expect((wrapper.find('[data-testid="complete-onboarding-btn"]').element as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it('PlatformAdminView authenticates in memory and creates assisted tenant', async () => {
+  it('PlatformAdminView authenticates via JWT in memory, displays operator badge, creates assisted tenant, and logs out on Lock', async () => {
     const { pinia, queryClient, router } = createTestPlugins();
-    let seenPlatformHeader: string | null = null;
+    let seenAuthHeader: string | null = null;
+    let seenLegacyPlatformKey: string | null = null;
+    let seenLegacyOperatorId: string | null = null;
+    let loggedOut = false;
+
+    window.localStorage.clear();
 
     apiClient.setFetchImpl(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
       const method = (init?.method ?? 'GET').toUpperCase();
-      seenPlatformHeader = new Headers(init?.headers).get('X-Esisama-Platform-Key');
+      const headers = new Headers(init?.headers);
+      seenAuthHeader = headers.get('Authorization');
+      seenLegacyPlatformKey = headers.get('X-Esisama-Platform-Key');
+      seenLegacyOperatorId = headers.get('X-Esisama-Operator-Id');
 
+      if (url.endsWith('/platform/auth/login') && method === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { email: string; password: string };
+        expect(body.email).toBe('ops@esisama.local');
+        expect(body.password).toBe('EsisamaOps!2026');
+        return envelope({
+          access_token: 'platform-jwt-token',
+          token_type: 'bearer',
+          expires_in_seconds: 900,
+          expires_at_utc: '2026-12-17T12:15:00Z',
+          operator: {
+            id: 'op-1',
+            email: 'ops@esisama.local',
+            full_name: 'Esisama Ops',
+            role: 'super_admin',
+            is_active: true,
+            last_login_at_utc: null,
+            created_at_utc: '2026-12-17T10:00:00Z',
+          },
+        });
+      }
+      if (url.endsWith('/platform/auth/logout') && method === 'POST') {
+        loggedOut = headers.get('Authorization') === 'Bearer platform-jwt-token';
+        return envelope({ logged_out: true });
+      }
       if (url.endsWith('/platform/tenants') && method === 'GET') {
         return envelope([]);
       }
@@ -312,11 +343,17 @@ describe('Esisama Cloud Onboarding & Platform Views', () => {
       global: { plugins: [pinia, [VueQueryPlugin, { queryClient }], router] },
     });
 
-    await wrapper.find('#platform-api-key').setValue('super-secret-platform-operator-key');
+    await wrapper.find('#platform-operator-email').setValue('ops@esisama.local');
+    await wrapper.find('#platform-operator-password').setValue('EsisamaOps!2026');
     await wrapper.find('form').trigger('submit.prevent');
     await flushPromises();
 
-    expect(seenPlatformHeader).toBe('super-secret-platform-operator-key');
+    expect(seenAuthHeader).toBe('Bearer platform-jwt-token');
+    expect(seenLegacyPlatformKey).toBeNull();
+    expect(seenLegacyOperatorId).toBeNull();
+    expect(window.localStorage.length).toBe(0);
+    expect(wrapper.find('[data-testid="platform-operator-badge"]').text()).toContain('ops@esisama.local');
+    expect(wrapper.find('[data-testid="platform-operator-badge"]').text()).toContain('super_admin');
     expect(wrapper.text()).toContain('Assisted Tenant Provisioning');
 
     const inputs = wrapper.findAll('input');
@@ -329,5 +366,10 @@ describe('Esisama Cloud Onboarding & Platform Views', () => {
     expect(wrapper.find('[data-testid="assisted-activation-box"]').text()).toContain(
       'act-token-123456',
     );
+
+    await wrapper.find('[data-testid="lock-operator-console-btn"]').trigger('click');
+    await flushPromises();
+    expect(loggedOut).toBe(true);
+    expect(wrapper.find('#platform-operator-email').exists()).toBe(true);
   });
 });

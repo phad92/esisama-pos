@@ -49,6 +49,10 @@ if sys.platform == "win32":
 API_ROOT = Path(__file__).resolve().parents[1]
 
 TRUNCATE_TABLES = [
+    "email_delivery_attempts",
+    "email_outbox",
+    "platform_operator_sessions",
+    "platform_operators",
     "catalogue_import_batches",
     "terminal_pairing_codes",
     "owner_activation_tokens",

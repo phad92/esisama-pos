@@ -153,6 +153,12 @@ test.describe('06. Customer Onboarding (Cloud Wizard, Desktop Pairing & Assisted
       const bodyTextAfterPair = (await desktopPage.locator('body').innerText()) ?? '';
       expect(bodyTextAfterPair).not.toContain('est_');
 
+      // Cloud Step 8 must remain BLOCKED after pairing BEFORE Desktop clicks Sync!
+      await page.locator('[data-testid="recheck-readiness-btn"]').click();
+      await expect(page.getByText(/Terminal paired \(1\/1\)/i)).toBeVisible();
+      await expect(page.getByText(/Terminal synced store data & staff \(0\/1\)/i)).toBeVisible();
+      await expect(page.locator('[data-testid="complete-onboarding-btn"]')).toBeDisabled();
+
       await desktopPage.locator('#onb-sync-btn').click();
       await expect(desktopPage.locator('#onb-sync-summary')).toContainText('2 product(s)');
       await expect(desktopPage.locator('#onb-sync-summary')).toContainText('1 cashier(s)');
@@ -173,38 +179,40 @@ test.describe('06. Customer Onboarding (Cloud Wizard, Desktop Pairing & Assisted
 
       // 10. Re-check Cloud Ready-to-Sell -> turns GREEN -> Finish Setup -> Dashboard!
       await page.locator('[data-testid="recheck-readiness-btn"]').click();
+      await expect(page.getByText(/Terminal synced store data & staff \(1\/1\)/i)).toBeVisible();
       const completeBtn = page.locator('[data-testid="complete-onboarding-btn"]');
       await expect(completeBtn).toBeEnabled();
       await completeBtn.click();
       await expect(page).toHaveURL(/\/$/);
       await expect(page.getByRole('heading', { name: /Dashboard & Daily Reports/i })).toBeVisible();
 
-      // 11. Assisted Platform Operator -> /activate flow (when PLATFORM_ADMIN_API_KEY is set)
-      if (E2E_ENV.platformAdminApiKey) {
-        const opsPage = await context.newPage();
-        await opsPage.goto(`${E2E_ENV.webBaseUrl}/platform`);
-        await opsPage.locator('#platform-operator-id').fill('e2e-operator');
-        await opsPage.locator('#platform-api-key').fill(E2E_ENV.platformAdminApiKey);
-        await opsPage.getByRole('button', { name: /Open Operator Console/i }).click();
-        await expect(opsPage.getByText('Assisted Tenant Provisioning')).toBeVisible();
+      // 11. Assisted Platform Operator (JWT login with seeded operator) -> /activate flow
+      const opsPage = await context.newPage();
+      await opsPage.goto(`${E2E_ENV.webBaseUrl}/platform`);
+      await opsPage.locator('#platform-operator-email').fill(E2E_ENV.platformOperatorEmail);
+      await opsPage.locator('#platform-operator-password').fill(E2E_ENV.platformOperatorPassword);
+      await opsPage.getByRole('button', { name: /Open Operator Console/i }).click();
+      await expect(opsPage.getByText('Assisted Tenant Provisioning')).toBeVisible();
+      await expect(opsPage.locator('[data-testid="platform-operator-badge"]')).toContainText(
+        E2E_ENV.platformOperatorEmail,
+      );
 
-        const assistedForm = opsPage.locator('form');
-        await assistedForm.locator('input').nth(0).fill(`Assisted Shop ${suffix}`);
-        await assistedForm.locator('input').nth(1).fill('Abena Ofori');
-        await assistedForm.locator('input[type="email"]').fill(`assisted-${suffix}@tema.gh`);
-        await opsPage.getByRole('button', { name: /Create Tenant & Activation Link/i }).click();
+      const assistedForm = opsPage.locator('form');
+      await assistedForm.locator('input').nth(0).fill(`Assisted Shop ${suffix}`);
+      await assistedForm.locator('input').nth(1).fill('Abena Ofori');
+      await assistedForm.locator('input[type="email"]').fill(`assisted-${suffix}@tema.gh`);
+      await opsPage.getByRole('button', { name: /Create Tenant & Activation Link/i }).click();
 
-        const actBox = opsPage.locator('[data-testid="assisted-activation-box"]');
-        await expect(actBox).toBeVisible();
-        await opsPage.locator('[data-testid="assisted-activation-route"]').click();
-        await expect(opsPage).toHaveURL(/\/activate/);
+      const actBox = opsPage.locator('[data-testid="assisted-activation-box"]');
+      await expect(actBox).toBeVisible();
+      await opsPage.locator('[data-testid="assisted-activation-route"]').click();
+      await expect(opsPage).toHaveURL(/\/activate/);
 
-        await opsPage.locator('#activate-password').fill('AssistedPass!2026');
-        await opsPage.locator('#activate-confirm').fill('AssistedPass!2026');
-        await opsPage.getByRole('button', { name: /Activate Account & Start Setup/i }).click();
-        await expect(opsPage).toHaveURL(/\/onboarding$/, { timeout: 20_000 });
-        await opsPage.close();
-      }
+      await opsPage.locator('#activate-password').fill('AssistedPass!2026');
+      await opsPage.locator('#activate-confirm').fill('AssistedPass!2026');
+      await opsPage.getByRole('button', { name: /Activate Account & Start Setup/i }).click();
+      await expect(opsPage).toHaveURL(/\/onboarding$/, { timeout: 20_000 });
+      await opsPage.close();
     } finally {
       if (desktopChild && desktopChild.exitCode === null) {
         desktopChild.kill('SIGTERM');

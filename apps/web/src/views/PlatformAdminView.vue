@@ -15,16 +15,19 @@ import { platformApi } from '@/api/endpoints';
 import { ApiClientError } from '@/api/errors';
 import type {
   PlatformCreateTenantResponse,
-  PlatformOperatorAuth,
+  PlatformOperatorDto,
   PlatformTenantDetailDto,
   PlatformTenantSummaryDto,
 } from '@/types/api';
 import { formatUtcTimestamp } from '@/utils/datetime';
 import StatusBadge from '@/components/StatusBadge.vue';
 
-const operatorId = ref('esisama-ops');
-const platformKey = ref('');
-const connected = ref(false);
+const email = ref('');
+const password = ref('');
+const accessToken = ref<string | null>(null);
+const operator = ref<PlatformOperatorDto | null>(null);
+const connected = computed(() => Boolean(accessToken.value && operator.value));
+const canWrite = computed(() => operator.value?.role !== 'support_readonly');
 const loading = ref(false);
 const errorMessage = ref<string | null>(null);
 const statusMessage = ref<string | null>(null);
@@ -44,11 +47,6 @@ const createForm = reactive({
   slug: '',
 });
 
-const operatorAuth = computed<PlatformOperatorAuth>(() => ({
-  platformKey: platformKey.value.trim(),
-  operatorId: operatorId.value.trim() || 'esisama-ops',
-}));
-
 function handleErr(err: unknown, fallback: string): void {
   errorMessage.value = err instanceof ApiClientError ? err.message : fallback;
 }
@@ -58,24 +56,32 @@ async function connectOperator(): Promise<void> {
   statusMessage.value = null;
   loading.value = true;
   try {
-    tenants.value = await platformApi.listTenants(operatorAuth.value);
-    connected.value = true;
+    const session = await platformApi.login({
+      email: email.value.trim(),
+      password: password.value,
+    });
+    accessToken.value = session.access_token;
+    operator.value = session.operator;
+    password.value = '';
+    tenants.value = await platformApi.listTenants(session.access_token);
   } catch (err) {
-    connected.value = false;
-    handleErr(err, 'Invalid Esisama platform operator key.');
+    accessToken.value = null;
+    operator.value = null;
+    handleErr(err, 'Invalid Esisama platform operator credentials.');
   } finally {
     loading.value = false;
   }
 }
 
 async function refreshTenants(): Promise<void> {
+  if (!accessToken.value) return;
   errorMessage.value = null;
   loading.value = true;
   try {
-    tenants.value = await platformApi.listTenants(operatorAuth.value);
+    tenants.value = await platformApi.listTenants(accessToken.value);
     if (selectedDetail.value) {
       selectedDetail.value = await platformApi.getTenant(
-        operatorAuth.value,
+        accessToken.value,
         selectedDetail.value.tenant.id,
       );
     }
@@ -87,11 +93,12 @@ async function refreshTenants(): Promise<void> {
 }
 
 async function createAssistedTenant(): Promise<void> {
+  if (!accessToken.value) return;
   errorMessage.value = null;
   statusMessage.value = null;
   loading.value = true;
   try {
-    const res = await platformApi.createTenant(operatorAuth.value, {
+    const res = await platformApi.createTenant(accessToken.value, {
       business_name: createForm.business_name.trim(),
       owner_full_name: createForm.owner_full_name.trim(),
       owner_email: createForm.owner_email.trim(),
@@ -117,11 +124,12 @@ async function createAssistedTenant(): Promise<void> {
 }
 
 async function inspectTenant(tenantId: string): Promise<void> {
+  if (!accessToken.value) return;
   errorMessage.value = null;
   reissuedLink.value = null;
   loading.value = true;
   try {
-    selectedDetail.value = await platformApi.getTenant(operatorAuth.value, tenantId);
+    selectedDetail.value = await platformApi.getTenant(accessToken.value, tenantId);
   } catch (err) {
     handleErr(err, 'Failed to load tenant detail.');
   } finally {
@@ -130,10 +138,11 @@ async function inspectTenant(tenantId: string): Promise<void> {
 }
 
 async function reissueLink(tenantId: string): Promise<void> {
+  if (!accessToken.value) return;
   errorMessage.value = null;
   loading.value = true;
   try {
-    const res = await platformApi.reissueActivationLink(operatorAuth.value, tenantId);
+    const res = await platformApi.reissueActivationLink(accessToken.value, tenantId);
     reissuedLink.value = { owner_email: res.owner_email, activation_url: res.activation_url };
     await refreshTenants();
   } catch (err) {
@@ -144,14 +153,15 @@ async function reissueLink(tenantId: string): Promise<void> {
 }
 
 async function toggleSuspend(tenant: PlatformTenantSummaryDto): Promise<void> {
+  if (!accessToken.value) return;
   errorMessage.value = null;
   loading.value = true;
   try {
     if (tenant.status === 'suspended') {
-      await platformApi.reactivateTenant(operatorAuth.value, tenant.id);
+      await platformApi.reactivateTenant(accessToken.value, tenant.id);
       statusMessage.value = `Reactivated ${tenant.name}.`;
     } else {
-      await platformApi.suspendTenant(operatorAuth.value, tenant.id);
+      await platformApi.suspendTenant(accessToken.value, tenant.id);
       statusMessage.value = `Suspended ${tenant.name}.`;
     }
     await refreshTenants();
@@ -163,10 +173,11 @@ async function toggleSuspend(tenant: PlatformTenantSummaryDto): Promise<void> {
 }
 
 async function revokeTerminal(tenantId: string, terminalId: string): Promise<void> {
+  if (!accessToken.value) return;
   errorMessage.value = null;
   loading.value = true;
   try {
-    await platformApi.revokeTerminal(operatorAuth.value, tenantId, terminalId);
+    await platformApi.revokeTerminal(accessToken.value, tenantId, terminalId);
     statusMessage.value = 'Terminal credentials revoked immediately.';
     await refreshTenants();
   } catch (err) {
@@ -181,12 +192,25 @@ async function copyText(text: string): Promise<void> {
   statusMessage.value = 'Copied link to clipboard.';
 }
 
-function disconnectOperator(): void {
-  platformKey.value = '';
-  connected.value = false;
-  tenants.value = [];
-  selectedDetail.value = null;
-  lastProvisioned.value = null;
+async function disconnectOperator(): Promise<void> {
+  const token = accessToken.value;
+  loading.value = true;
+  try {
+    if (token) {
+      await platformApi.logout(token);
+    }
+  } catch {
+    // Clear in-memory operator session regardless of server logout response
+  } finally {
+    accessToken.value = null;
+    operator.value = null;
+    password.value = '';
+    tenants.value = [];
+    selectedDetail.value = null;
+    lastProvisioned.value = null;
+    reissuedLink.value = null;
+    loading.value = false;
+  }
 }
 </script>
 
@@ -206,10 +230,20 @@ function disconnectOperator(): void {
           </div>
         </div>
         <div class="flex items-center gap-3 text-xs">
+          <div
+            v-if="connected && operator"
+            data-testid="platform-operator-badge"
+            class="flex items-center gap-2 rounded-lg border border-esisama-border bg-esisama-surface-alt px-2.5 py-1"
+          >
+            <span class="font-medium">{{ operator.email }}</span>
+            <StatusBadge tone="info" :label="operator.role" />
+          </div>
           <button
             v-if="connected"
             type="button"
-            class="rounded-lg border border-esisama-border px-3 py-1.5 font-semibold hover:border-esisama-danger"
+            data-testid="lock-operator-console-btn"
+            :disabled="loading"
+            class="rounded-lg border border-esisama-border px-3 py-1.5 font-semibold hover:border-esisama-danger disabled:opacity-60"
             @click="disconnectOperator"
           >
             Lock Operator Console
@@ -247,31 +281,33 @@ function disconnectOperator(): void {
           <span>Authenticate Platform Operator</span>
         </div>
         <p class="mt-1 text-xs text-esisama-muted">
-          The operator key is kept strictly in memory for this session and never written to browser storage.
+          Sign in with your Esisama platform operator account. Your Bearer token is held strictly in memory for this tab session and never written to browser storage.
         </p>
 
         <form class="mt-5 space-y-3" @submit.prevent="connectOperator">
           <div>
-            <label for="platform-operator-id" class="block text-xs font-semibold">Operator ID</label>
+            <label for="platform-operator-email" class="block text-xs font-semibold">Operator Email</label>
             <input
-              id="platform-operator-id"
-              v-model="operatorId"
-              type="text"
+              id="platform-operator-email"
+              v-model="email"
+              type="email"
               required
+              autocomplete="username"
+              placeholder="ops@esisama.local"
               class="mt-1 w-full rounded-lg border border-esisama-border bg-esisama-surface-alt px-3 py-2 text-xs"
             />
           </div>
           <div>
-            <label for="platform-api-key" class="block text-xs font-semibold">
-              Platform Operator API Key (`X-Esisama-Platform-Key`)
+            <label for="platform-operator-password" class="block text-xs font-semibold">
+              Password
             </label>
             <input
-              id="platform-api-key"
-              v-model="platformKey"
+              id="platform-operator-password"
+              v-model="password"
               type="password"
               required
-              autocomplete="off"
-              class="mt-1 w-full rounded-lg border border-esisama-border bg-esisama-surface-alt px-3 py-2 font-mono text-xs"
+              autocomplete="current-password"
+              class="mt-1 w-full rounded-lg border border-esisama-border bg-esisama-surface-alt px-3 py-2 text-xs"
             />
           </div>
           <button
@@ -280,7 +316,7 @@ function disconnectOperator(): void {
             class="flex w-full items-center justify-center gap-2 rounded-lg bg-esisama-emerald px-4 py-2 text-xs font-semibold text-white hover:bg-esisama-emerald-hover disabled:opacity-60"
           >
             <KeyRound class="h-4 w-4" />
-            <span>{{ loading ? 'Connecting...' : 'Open Operator Console' }}</span>
+            <span>{{ loading ? 'Signing in...' : 'Open Operator Console' }}</span>
           </button>
         </form>
       </section>
@@ -366,8 +402,8 @@ function disconnectOperator(): void {
               </div>
               <button
                 type="submit"
-                :disabled="loading"
-                class="flex w-full items-center justify-center gap-1.5 rounded-lg bg-esisama-emerald px-3 py-2 font-semibold text-white hover:bg-esisama-emerald-hover"
+                :disabled="loading || !canWrite"
+                class="flex w-full items-center justify-center gap-1.5 rounded-lg bg-esisama-emerald px-3 py-2 font-semibold text-white hover:bg-esisama-emerald-hover disabled:opacity-50"
               >
                 <Plus class="h-3.5 w-3.5" />
                 <span>Create Tenant &amp; Activation Link</span>
@@ -461,6 +497,7 @@ function disconnectOperator(): void {
                           Inspect
                         </button>
                         <button
+                          v-if="canWrite"
                           type="button"
                           class="rounded border border-amber-500/40 px-2 py-1 text-[11px] font-semibold hover:bg-amber-500/10"
                           @click="toggleSuspend(t)"
@@ -493,6 +530,7 @@ function disconnectOperator(): void {
               </p>
             </div>
             <button
+              v-if="canWrite"
               type="button"
               class="inline-flex items-center gap-1 rounded-lg border border-esisama-border bg-esisama-surface-alt px-3 py-1.5 text-xs font-semibold hover:border-esisama-emerald"
               @click="reissueLink(selectedDetail.tenant.id)"
@@ -535,7 +573,7 @@ function disconnectOperator(): void {
                   <div class="flex items-center gap-2">
                     <StatusBadge :tone="tm.status === 'active' ? 'success' : 'danger'" :label="tm.status" />
                     <button
-                      v-if="tm.status === 'active'"
+                      v-if="canWrite && tm.status === 'active'"
                       type="button"
                       class="inline-flex items-center gap-1 rounded border border-red-500/40 px-2 py-0.5 text-[11px] font-semibold text-esisama-danger"
                       @click="revokeTerminal(selectedDetail.tenant.id, tm.id)"
